@@ -1,230 +1,260 @@
 // 6월 — 각자의 각도
-// 알고리즘: ABC 흐름장(발산이 없는 혼돈 흐름) 위에서 다섯 갈래의 선 묶음이 각자 고집하는 방향으로 움직임.
-//          방향은 엉켜 있는 동안 불쑥불쑥 꺾이고, 갈래끼리 마주치면 서로 막혀 멈칫·떨림.
-//          시간이 지나며 흐름장의 진폭이 줄고 방향이 한쪽으로 모여 땋아지지만, 저마다의 각도는 조금씩 남음.
+// 알고리즘: 3만 개 입자가 ABC 흐름장(발산이 없는 혼돈 흐름)을 관성 있게 따라 흐름.
+//          다섯 갈래(색)는 저마다 천천히 바뀌는 고집 방향을 가지고, 닫힌 막 안에서 압력이 커질수록 빨라지고 좁아짐.
+//          공간 격자로 서로 반대로 흐르는 곳(마찰)을 찾아 그 입자들을 달아오르게 함.
+//          막에 틈이 열리면 흐름장 진폭이 줄고 각자 조금씩 다른 각도로 정렬되어 빠져나감(일부만 풀림).
 import * as THREE from 'three';
+import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { createStage, addStarfield } from '../stage.js';
 
+const BLOOM_BASE = 0.55;
 const stage = createStage({
-  cameraPos: [0.3, 0.9, 7.4],
-  background: 0x06050b,
-  bloom: { strength: 0.4, radius: 0.5, threshold: 0.7 },
+  cameraPos: [0.4, 0.5, 6.6],
+  background: 0x040308,
+  bloom: { strength: BLOOM_BASE, radius: 0.55, threshold: 0.35 },
   minDistance: 3,
-  maxDistance: 15,
+  maxDistance: 16,
 });
-const { scene, camera, controls } = stage;
-addStarfield(scene, { count: 500, opacity: 0.3 });
-scene.add(new THREE.AmbientLight(0xffffff, 0.5));
-const key = new THREE.DirectionalLight(0xffffff, 1.5);
-key.position.set(2, 3, 4);
-scene.add(key);
+const { scene, camera, controls, composer, bloomPass } = stage;
+const after = new AfterimagePass(0.86); // 지나간 자리가 잠깐 남는 잔상
+composer.insertPass(after, 1);
+addStarfield(scene, { count: 400, opacity: 0.25 });
 
 // ---------- 설정값 ----------
-const GROUPS = 5;
-const PER = 30;            // 갈래마다 선 개수
-const HIST = 85;           // 선 하나의 길이(점 개수)
-const BOUND = 2.2;         // 엉켜 있을 때 머무는 공간
-const ORDER_START = 7, ORDER_END = 30, ORDER_MAX = 0.8; // 정렬 시작·끝 시각, 최대 정렬 정도
-const LANE_R = 0.5, LANE_FREQ = 1.1, SPAN = 4.2;
-const COLORS = ['#9d8cff', '#6fa8ff', '#ff8fb0', '#7fe0c8', '#ffd27a'].map((h) => new THREE.Color(h));
-const MUD = new THREE.Color('#57525f'), HEAT = new THREE.Color('#ff6b5a');
+const G = 5, PER = 6000, N = G * PER;
+const R_START = 2.5, R_TIGHT = 1.75;   // 막의 반지름: 압력이 커지며 좁아짐
+const BUILD = 15;                       // 압력이 최고조에 이르는 시간(초)
+const AUTO_OPEN = 17;                   // 클릭하지 않으면 저절로 틈이 열리는 시각
+const ESCAPE_R = 9;                     // 빠져나간 입자가 다시 안으로 돌아오는 거리
+const COLORS = ['#9d8cff', '#5f9dff', '#ff7fa8', '#5fe0c0', '#ffcf6a'].map((h) => new THREE.Color(h));
+const HOT = new THREE.Color('#fff0dc'), RED = new THREE.Color('#ff4a32');
 
-// ---------- 선 데이터 ----------
-const T = GROUPS * PER;
-const head = Array.from({ length: T }, () => new THREE.Vector3());
-const hist = new Float32Array(T * HIST * 3);
-const group = new Uint8Array(T);
-const laneOff = new Float32Array(T * 2);
-for (let i = 0; i < T; i++) group[i] = Math.floor(i / PER);
-
-const SEG = T * (HIST - 1);
-const lp = new Float32Array(SEG * 6);
-const lc = new Float32Array(SEG * 6);
-const lineGeo = new THREE.BufferGeometry();
-lineGeo.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage));
-lineGeo.setAttribute('color', new THREE.BufferAttribute(lc, 3).setUsage(THREE.DynamicDrawUsage));
-const lines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-lines.frustumCulled = false;
-scene.add(lines);
-
-// 갈래마다 앞장선 선의 머리: 자기가 향한 각도를 가리키는 뾰족한 도형
-const tipGeo = new THREE.OctahedronGeometry(0.075, 0);
-tipGeo.scale(1, 1, 2.4);
-const tips = COLORS.map((c) => {
-  const m = new THREE.Mesh(tipGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.2, roughness: 0.4, flatShading: true }));
-  scene.add(m);
-  return m;
-});
-
-// ---------- 갈래의 방향 ----------
-const dir = COLORS.map(() => new THREE.Vector3());
-const want = COLORS.map(() => new THREE.Vector3());
-const nextTurn = new Float32Array(GROUPS);
-const blocked = new Float32Array(GROUPS);
-const centroid = COLORS.map(() => new THREE.Vector3());
-const gOff = COLORS.map(() => new THREE.Vector3().randomDirection().multiplyScalar(2.5));
-// 정렬된 뒤에도 남는 저마다의 각도 (약 ±10도)
-const residual = COLORS.map((_, g) => new THREE.Vector3(1, Math.sin(g * 2.4) * 0.18, Math.cos(g * 1.7) * 0.18).normalize());
-
-function abc(p, t, out) {
-  const s = 1.9;
-  const x = p.x * s, y = p.y * s, z = p.z * s;
-  const w = t * 0.15;
-  return out.set(Math.sin(z + w) + 0.65 * Math.cos(y), 0.8 * Math.sin(x - w) + Math.cos(z), 0.65 * Math.sin(y + w) + 0.8 * Math.cos(x));
+// ---------- 입자 ----------
+const pos = new Float32Array(N * 3);
+const vel = new Float32Array(N * 3);
+const heat = new Float32Array(N);
+const col = new Float32Array(N * 3);
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('color', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
+function dotTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.4, 'rgba(255,255,255,0.6)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
 }
-function lane(g, x, out, i) {
-  const ph = (g / GROUPS) * Math.PI * 2;
-  return out.set(1, Math.sin(x * LANE_FREQ + ph) * LANE_R + laneOff[i * 2] + residual[g].y * x, Math.cos(x * LANE_FREQ + ph) * LANE_R + laneOff[i * 2 + 1] + residual[g].z * x);
+const points = new THREE.Points(geo, new THREE.PointsMaterial({
+  size: 0.03, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+}));
+points.frustumCulled = false;
+scene.add(points);
+
+// ---------- 막 ----------
+const memGeo = new THREE.IcosahedronGeometry(1, 6);
+const memBase = memGeo.attributes.position.array.slice();
+const memCol = new Float32Array(memBase.length);
+memGeo.setAttribute('color', new THREE.BufferAttribute(memCol, 3));
+const membrane = new THREE.Mesh(memGeo, new THREE.MeshBasicMaterial({ wireframe: true, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+scene.add(membrane);
+
+// ---------- 갈래의 고집 방향 (부드럽게 바뀜) ----------
+const intent = COLORS.map(() => new THREE.Vector3());
+const exitDir = COLORS.map(() => new THREE.Vector3());
+const gOff = COLORS.map((_, g) => new THREE.Vector3(Math.sin(g * 2.1) * 3, Math.cos(g * 1.3) * 3, Math.sin(g * 0.7 + 1) * 3));
+function updateIntent(t) {
+  for (let g = 0; g < G; g++) {
+    const th = Math.sin(t * 0.31 + g * 1.7) * Math.PI + g * 1.25;
+    const ph = Math.sin(t * 0.23 + g * 2.3) * 0.9;
+    intent[g].set(Math.cos(th) * Math.cos(ph), Math.sin(ph), Math.sin(th) * Math.cos(ph));
+  }
 }
+
+// ---------- 마찰을 찾는 공간 격자 ----------
+const CELL = 0.32, GN = 22, GH = GN / 2;
+const cCnt = new Float32Array(GN * GN * GN);
+const cSx = new Float32Array(cCnt.length), cSy = new Float32Array(cCnt.length), cSz = new Float32Array(cCnt.length), cMag = new Float32Array(cCnt.length);
+const cellOf = (x, y, z) => {
+  const i = Math.floor(x / CELL) + GH, j = Math.floor(y / CELL) + GH, k = Math.floor(z / CELL) + GH;
+  return i < 0 || j < 0 || k < 0 || i >= GN || j >= GN || k >= GN ? -1 : (i * GN + j) * GN + k;
+};
 
 // ---------- 상태 ----------
-let t = 0;
-const calms = []; // 클릭한 곳: { p, born }
+let t = 0, openAt = Infinity, dollyUntil = 0;
+const openDir = new THREE.Vector3(1, 0, 0);
+const tmp = new THREE.Vector3();
 
+function spawn(i, rMax) {
+  tmp.randomDirection().multiplyScalar(Math.cbrt(Math.random()) * rMax);
+  pos[i * 3] = tmp.x; pos[i * 3 + 1] = tmp.y; pos[i * 3 + 2] = tmp.z;
+  vel[i * 3] = vel[i * 3 + 1] = vel[i * 3 + 2] = 0;
+  heat[i] = 0;
+}
 function reset() {
-  t = 0;
-  calms.length = 0;
-  for (let g = 0; g < GROUPS; g++) {
-    dir[g].randomDirection();
-    want[g].copy(dir[g]);
-    nextTurn[g] = 0.6 + Math.random() * 1.5;
-    blocked[g] = 0;
-  }
-  for (let i = 0; i < T; i++) {
-    const g = group[i];
-    head[i].copy(gOff[g]).normalize().multiplyScalar(1.2).add(new THREE.Vector3().randomDirection().multiplyScalar(0.6 * Math.random()));
-    laneOff[i * 2] = (Math.random() - 0.5) * 0.28;
-    laneOff[i * 2 + 1] = (Math.random() - 0.5) * 0.28;
-    for (let k = 0; k < HIST; k++) hist.set([head[i].x, head[i].y, head[i].z], (i * HIST + k) * 3);
-  }
+  t = 0; openAt = Infinity; dollyUntil = 0;
+  for (let i = 0; i < N; i++) spawn(i, R_START * 0.9);
+  if (bloomPass) bloomPass.strength = BLOOM_BASE;
 }
 reset();
 
+function open(dirVec) {
+  if (openAt !== Infinity) return;
+  openAt = t;
+  dollyUntil = t + 4;
+  openDir.copy(dirVec).normalize();
+  // 저마다 조금씩 다른 각도로 빠져나감
+  for (let g = 0; g < G; g++) {
+    tmp.set(Math.sin(g * 2.4), Math.cos(g * 1.7), Math.sin(g * 3.1)).multiplyScalar(0.22);
+    exitDir[g].copy(openDir).add(tmp).normalize();
+  }
+  // 틈 근처 입자가 한꺼번에 터져 나감
+  for (let i = 0; i < N; i++) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const r = Math.hypot(x, y, z) || 1;
+    const facing = (x * openDir.x + y * openDir.y + z * openDir.z) / r;
+    if (facing > 0.2) {
+      const k = (facing - 0.2) * (r / R_TIGHT) * 7;
+      vel[i * 3] += openDir.x * k; vel[i * 3 + 1] += openDir.y * k; vel[i * 3 + 2] += openDir.z * k;
+    }
+  }
+}
+
 stage.onClick(() => {
+  // 클릭한 쪽으로 틈이 열림
   const p = stage.pointerOnPlane(new THREE.Vector3());
-  if (p) calms.push({ p, born: t });
-  if (calms.length > 6) calms.shift();
+  if (p && p.lengthSq() > 0.01) open(p); else open(new THREE.Vector3(1, 0.1, 0.2));
 });
 stage.onRestart(() => {
   reset();
-  camera.position.set(0.3, 0.9, 7.4);
+  camera.position.set(0.4, 0.5, 6.6);
   controls.target.set(0, 0, 0);
 });
 
 const mouse = new THREE.Vector3();
-const f = new THREE.Vector3(), l = new THREE.Vector3(), v = new THREE.Vector3(), tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
-const col = new THREE.Color();
-const FWD = new THREE.Vector3(0, 0, 1);
+const camDir = new THREE.Vector3();
+const c = new THREE.Color();
 
 stage.run((dt) => {
   t += dt;
-  const k = THREE.MathUtils.smoothstep(t, ORDER_START, ORDER_END);
-  const order = k * ORDER_MAX;
+  if (t >= AUTO_OPEN && openAt === Infinity) open(new THREE.Vector3(1, 0.15, 0.25));
+  const opened = openAt !== Infinity;
+  const relief = opened ? THREE.MathUtils.smoothstep(t - openAt, 0, 9) : 0;
+  const build = THREE.MathUtils.smoothstep(t, 0, BUILD) * (1 - relief * 0.6);
+  const R = THREE.MathUtils.lerp(R_START, R_TIGHT, build) + relief * 0.5;
+  const speed = 1.1 + build * 1.6;
+  const turb = 1.25 - relief * 0.75;               // 흐름장의 세기: 풀려도 완전히 사라지지 않음
+  const holeCos = opened ? THREE.MathUtils.lerp(0.95, 0.55, Math.min((t - openAt) / 1.5, 1)) : 2;
+  updateIntent(t);
   const hasMouse = stage.pointerOnPlane(mouse) !== null;
+  camera.getWorldDirection(camDir);
 
-  // 갈래 중심
-  centroid.forEach((c) => c.set(0, 0, 0));
-  for (let i = 0; i < T; i++) centroid[group[i]].add(head[i]);
-  centroid.forEach((c) => c.divideScalar(PER));
-
-  // 고집하는 방향: 엉켜 있을 땐 불쑥 꺾이고, 점점 한쪽(저마다 조금 다른 각도)으로 모임
-  for (let g = 0; g < GROUPS; g++) {
-    if (t >= nextTurn[g]) {
-      tmp.randomDirection();
-      if (centroid[g].length() > BOUND * 0.8) tmp.addScaledVector(centroid[g], -0.6 / centroid[g].length()); // 너무 멀면 안쪽으로
-      want[g].copy(tmp.normalize()).lerp(residual[g], k).normalize();
-      nextTurn[g] = t + 0.8 + Math.random() * 1.6 + k * 4;
-    }
-    const turnRate = THREE.MathUtils.lerp(14, 1.2, k); // 엉켜 있을 땐 각지게, 나중엔 부드럽게
-    dir[g].lerp(want[g], 1 - Math.exp(-turnRate * dt)).normalize();
+  // 1) 격자에 속도 모으기
+  cCnt.fill(0); cSx.fill(0); cSy.fill(0); cSz.fill(0); cMag.fill(0);
+  for (let i = 0; i < N; i++) {
+    const ix = i * 3;
+    const ci = cellOf(pos[ix], pos[ix + 1], pos[ix + 2]);
+    if (ci < 0) continue;
+    const vx = vel[ix], vy = vel[ix + 1], vz = vel[ix + 2];
+    cCnt[ci]++; cSx[ci] += vx; cSy[ci] += vy; cSz[ci] += vz; cMag[ci] += Math.hypot(vx, vy, vz);
   }
 
-  // 마주친 갈래끼리 서로 막힘
-  const blockTarget = new Float32Array(GROUPS);
-  for (let a = 0; a < GROUPS; a++) {
-    for (let b = a + 1; b < GROUPS; b++) {
-      tmp.copy(centroid[b]).sub(centroid[a]);
-      const d = tmp.length();
-      if (d > 1.1 || d < 1e-4) continue;
-      tmp.divideScalar(d);
-      const closing = dir[a].dot(tmp) - dir[b].dot(tmp); // 서로를 향해 가는 정도
-      if (closing > 0.4) {
-        const s = Math.min((closing - 0.4) * 1.5, 1) * (1 - d / 1.1) * (1 - k);
-        blockTarget[a] = Math.max(blockTarget[a], s);
-        blockTarget[b] = Math.max(blockTarget[b], s);
+  // 2) 입자 움직이기
+  const steer = 1 - Math.exp(-2.6 * dt);
+  for (let i = 0; i < N; i++) {
+    const ix = i * 3;
+    const g = (i / PER) | 0;
+    const x = pos[ix], y = pos[ix + 1], z = pos[ix + 2];
+
+    // 흐름장 (ABC 흐름)
+    const s = 1.55, w = t * 0.35;
+    const ax = (x + gOff[g].x) * s, ay = (y + gOff[g].y) * s, az = (z + gOff[g].z) * s;
+    const fx = Math.sin(az + w) + 0.7 * Math.cos(ay - w);
+    const fy = 0.85 * Math.sin(ax + w) + Math.cos(az);
+    const fz = 0.7 * Math.sin(ay - w) + 0.85 * Math.cos(ax);
+
+    // 마찰: 주변이 서로 반대로 흐를수록 뜨거워짐
+    const ci = cellOf(x, y, z);
+    let conflict = 0;
+    if (ci >= 0 && cCnt[ci] > 6) {
+      conflict = 1 - Math.hypot(cSx[ci], cSy[ci], cSz[ci]) / (cMag[ci] + 1e-5);
+      conflict *= Math.min(cCnt[ci] / 60, 1);
+    }
+    heat[i] += (conflict * (1 - relief * 0.7) - heat[i]) * (1 - Math.exp(-4 * dt));
+
+    // 원하는 속도: 흐름장 + 고집 + (열린 뒤) 출구 방향
+    const it = intent[g];
+    const tb = (i % 100) >= 62 ? 1.2 : turb; // 남아 맴도는 입자는 계속 소용돌이침
+    let dx = fx * tb + it.x * 0.9, dy = fy * tb + it.y * 0.9, dz = fz * tb + it.z * 0.9;
+    if (opened && (i % 100) < 62) { // 열려도 일부는 안에 남아 계속 맴돎
+      const e = exitDir[g], a = relief * 0.8;
+      dx = dx * (1 - a) + e.x * 2.2 * a; dy = dy * (1 - a) + e.y * 2.2 * a; dz = dz * (1 - a) + e.z * 2.2 * a;
+    }
+    const sp = speed * (1 + heat[i] * 0.6);
+    vel[ix] += (dx * sp - vel[ix]) * steer;
+    vel[ix + 1] += (dy * sp - vel[ix + 1]) * steer;
+    vel[ix + 2] += (dz * sp - vel[ix + 2]) * steer;
+
+    // 막의 압력 (틈 쪽은 열려 있음)
+    const r = Math.hypot(x, y, z) || 1e-5;
+    const facing = (x * openDir.x + y * openDir.y + z * openDir.z) / r;
+    if (r > R && (facing < holeCos || (i % 100) >= 62)) {
+      const k = (r - R) * 48 * dt / r;
+      vel[ix] -= x * k; vel[ix + 1] -= y * k; vel[ix + 2] -= z * k;
+    }
+
+    // 마우스: 둘레를 휘젓는 소용돌이
+    if (hasMouse) {
+      const mx = x - mouse.x, my = y - mouse.y, mz = z - mouse.z;
+      const md = Math.hypot(mx, my, mz);
+      if (md < 1.1 && md > 1e-4) {
+        const k = (1 - md / 1.1) * 9 * dt / md;
+        vel[ix] += (camDir.y * mz - camDir.z * my) * k;
+        vel[ix + 1] += (camDir.z * mx - camDir.x * mz) * k;
+        vel[ix + 2] += (camDir.x * my - camDir.y * mx) * k;
       }
     }
+
+    pos[ix] += vel[ix] * dt; pos[ix + 1] += vel[ix + 1] * dt; pos[ix + 2] += vel[ix + 2] * dt;
+    if (r > ESCAPE_R) spawn(i, 0.9);
+
+    // 색: 제 빛깔 → 마찰이 클수록 붉게, 아주 크면 하얗게
+    const h = heat[i];
+    c.copy(COLORS[g]).multiplyScalar(0.55 + 0.25 * relief);
+    if (h > 0.08) c.lerp(RED, Math.min((h - 0.08) * 2.2, 1) * 0.85);
+    if (h > 0.45) c.lerp(HOT, Math.min((h - 0.45) * 2.5, 1) * 0.8);
+    col[ix] = c.r; col[ix + 1] = c.g; col[ix + 2] = c.b;
   }
-  for (let g = 0; g < GROUPS; g++) blocked[g] += (Math.min(blockTarget[g] * 2.5, 1) - blocked[g]) * (1 - Math.exp(-6 * dt));
+  geo.attributes.position.needsUpdate = true;
+  geo.attributes.color.needsUpdate = true;
 
-  for (let i = 0; i < T; i++) {
-    const g = group[i];
-    const p = head[i];
-    let o = order;
-    for (const c of calms) {
-      const age = t - c.born;
-      if (age > 5) continue;
-      o += Math.max(0, 1 - p.distanceTo(c.p) / 1.6) * (1 - age / 5) * 0.9;
-    }
-    if (hasMouse) o += Math.max(0, 1 - p.distanceTo(mouse) / 0.9) * 0.6;
-    o = Math.min(o, 1);
+  // 막: 압력에 따라 꿈틀거리고, 열린 틈은 비어 보임
+  const mp = memGeo.attributes.position.array;
+  for (let v = 0; v < memBase.length; v += 3) {
+    const bx = memBase[v], by = memBase[v + 1], bz = memBase[v + 2];
+    const wob = 1 + (Math.sin(bx * 5 + t * 2.2) * Math.sin(by * 6 - t * 1.7) * Math.sin(bz * 4 + t * 2.6)) * 0.05 * (0.4 + build);
+    mp[v] = bx * R * wob; mp[v + 1] = by * R * wob; mp[v + 2] = bz * R * wob;
+    const f = bx * openDir.x + by * openDir.y + bz * openDir.z;
+    const hole = opened ? THREE.MathUtils.smoothstep(f, holeCos - 0.15, holeCos) : 0;
+    const a = (0.012 + build * 0.028) * (1 - hole) * (1 - relief * 0.4);
+    memCol[v] = 0.75 * a; memCol[v + 1] = 0.7 * a; memCol[v + 2] = a;
+  }
+  memGeo.attributes.position.needsUpdate = true;
+  memGeo.attributes.color.needsUpdate = true;
 
-    // 혼돈: 갈래의 고집 + 흐름장의 소용돌이 + 묶음으로 뭉치려는 힘
-    abc(tmp.copy(p).add(gOff[g]), t + g * 0.7, f).normalize();
-    v.copy(dir[g]).multiplyScalar(1.0).addScaledVector(f, 1.3 * (1 - k) + 0.25);
-    v.addScaledVector(tmp2.copy(centroid[g]).sub(p), 0.45);
-    v.normalize();
-    // 질서: 자기 차선을 따라 땋아짐
-    lane(g, p.x, l, i);
-    l.set(1, (l.y - p.y) * 2.2, (l.z - p.z) * 2.2).normalize();
-    v.lerp(l, o).normalize();
-
-    const r = p.length();
-    if (r > BOUND * (1 - o * 0.5) && o < 0.6) v.addScaledVector(p, -(r - BOUND * 0.7) * 0.8 / r).normalize();
-
-    const speed = (0.85 + o * 0.95) * (1 - 0.85 * blocked[g]);
-    p.addScaledVector(v, speed * dt);
-    if (blocked[g] > 0.05) { // 막혀서 떨림
-      const j = blocked[g] * 0.012;
-      p.x += (Math.random() - 0.5) * j; p.y += (Math.random() - 0.5) * j; p.z += (Math.random() - 0.5) * j;
-    }
-
-    let wrapped = false;
-    if (p.x > SPAN) { p.x = -SPAN; wrapped = true; }
-    if (p.x < -SPAN - 1) { p.x = -SPAN; wrapped = true; }
-    const base = i * HIST * 3;
-    if (wrapped) { for (let h = 0; h < HIST; h++) hist.set([p.x, p.y, p.z], base + h * 3); }
-    else { hist.copyWithin(base + 3, base, base + (HIST - 1) * 3); hist.set([p.x, p.y, p.z], base); }
+  // 잔상과 빛 번짐: 압력이 클수록 강해지고, 열리는 순간 한 번 크게
+  after.uniforms.damp.value = 0.8 + build * 0.12;
+  if (bloomPass) {
+    const pop = opened ? Math.exp(-(t - openAt) * 2) * 0.7 : 0;
+    bloomPass.strength = BLOOM_BASE + build * 0.35 + pop;
   }
 
-  // 선 색: 엉켜 있을 땐 탁하고, 막힌 갈래는 붉게 달아오름, 풀리면 제 빛깔
-  let s = 0;
-  for (let i = 0; i < T; i++) {
-    const g = group[i];
-    col.copy(COLORS[g]).lerp(MUD, 0.6 * (1 - k)).lerp(HEAT, blocked[g] * 0.55);
-    const bright = 0.5 + blocked[g] * 0.35;
-    const base = i * HIST * 3;
-    for (let h = 0; h < HIST - 1; h++) {
-      const a = base + h * 3, b = a + 3;
-      lp[s * 6] = hist[a]; lp[s * 6 + 1] = hist[a + 1]; lp[s * 6 + 2] = hist[a + 2];
-      lp[s * 6 + 3] = hist[b]; lp[s * 6 + 4] = hist[b + 1]; lp[s * 6 + 5] = hist[b + 2];
-      const fa = Math.pow(1 - h / HIST, 1.6) * bright, fb = Math.pow(1 - (h + 1) / HIST, 1.6) * bright;
-      lc[s * 6] = col.r * fa; lc[s * 6 + 1] = col.g * fa; lc[s * 6 + 2] = col.b * fa;
-      lc[s * 6 + 3] = col.r * fb; lc[s * 6 + 4] = col.g * fb; lc[s * 6 + 5] = col.b * fb;
-      s++;
-    }
+  // 열린 뒤 카메라가 물러나 빠져나가는 흐름을 보여 줌
+  if (opened && t < dollyUntil) {
+    const dist = camera.position.distanceTo(controls.target);
+    const next = THREE.MathUtils.lerp(dist, 9.5, 1 - Math.exp(-0.9 * dt));
+    tmp.copy(camera.position).sub(controls.target).normalize();
+    camera.position.copy(controls.target).addScaledVector(tmp, next);
   }
-  lineGeo.attributes.position.needsUpdate = true;
-  lineGeo.attributes.color.needsUpdate = true;
-
-  // 앞장선 선의 머리에 붙은 뾰족한 도형: 실제로 움직이는 방향을 가리킴
-  tips.forEach((m, g) => {
-    const i = g * PER;
-    const b = i * HIST * 3;
-    m.position.set(hist[b], hist[b + 1], hist[b + 2]);
-    tmp.set(hist[b] - hist[b + 9], hist[b + 1] - hist[b + 10], hist[b + 2] - hist[b + 11]);
-    if (tmp.lengthSq() > 1e-6) m.quaternion.slerp(new THREE.Quaternion().setFromUnitVectors(FWD, tmp.normalize()), 1 - Math.exp(-12 * dt));
-    m.material.emissiveIntensity = 0.2 + blocked[g] * 0.7;
-    m.scale.setScalar(1 + blocked[g] * 0.35);
-  });
 });

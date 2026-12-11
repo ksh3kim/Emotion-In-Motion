@@ -132,7 +132,7 @@ export function createStage({
     });
   }
 
-  return { THREE, renderer, scene, camera, controls, bloomPass, pointer, pointerOnPlane, onClick, onRestart, run, reducedMotion };
+  return { THREE, renderer, scene, camera, controls, composer, bloomPass, pointer, pointerOnPlane, onClick, onRestart, run, reducedMotion };
 }
 
 // 은은한 배경 별 (공통)
