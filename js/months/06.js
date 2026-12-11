@@ -1,5 +1,5 @@
 // 6월 — 각자의 각도
-// 알고리즘: 3만 개 입자가 ABC 흐름장(발산이 없는 혼돈 흐름)을 관성 있게 따라 흐름.
+// 알고리즘: 약 2만 개 입자가 ABC 흐름장(발산이 없는 혼돈 흐름)을 관성 있게 따라 흐름.
 //          다섯 갈래(색)는 저마다 천천히 바뀌는 고집 방향을 가지고, 닫힌 막 안에서 압력이 커질수록 빨라지고 좁아짐.
 //          공간 격자로 서로 반대로 흐르는 곳(마찰)을 찾아 그 입자들을 달아오르게 함.
 //          막에 틈이 열리면 흐름장 진폭이 줄고 각자 조금씩 다른 각도로 정렬되어 빠져나감(일부만 풀림).
@@ -7,11 +7,11 @@ import * as THREE from 'three';
 import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { createStage, addStarfield } from '../stage.js';
 
-const BLOOM_BASE = 0.55;
+const BLOOM_BASE = 0.4;
 const stage = createStage({
   cameraPos: [0.4, 0.5, 6.6],
   background: 0x040308,
-  bloom: { strength: BLOOM_BASE, radius: 0.55, threshold: 0.35 },
+  bloom: { strength: BLOOM_BASE, radius: 0.5, threshold: 0.55 },
   minDistance: 3,
   maxDistance: 16,
 });
@@ -21,7 +21,7 @@ composer.insertPass(after, 1);
 addStarfield(scene, { count: 400, opacity: 0.25 });
 
 // ---------- 설정값 ----------
-const G = 5, PER = 6000, N = G * PER;
+const G = 5, PER = 3800, N = G * PER;
 const R_START = 2.5, R_TIGHT = 1.75;   // 막의 반지름: 압력이 커지며 좁아짐
 const BUILD = 15;                       // 압력이 최고조에 이르는 시간(초)
 const AUTO_OPEN = 17;                   // 클릭하지 않으면 저절로 틈이 열리는 시각
@@ -47,7 +47,7 @@ function dotTexture() {
   return new THREE.CanvasTexture(c);
 }
 const points = new THREE.Points(geo, new THREE.PointsMaterial({
-  size: 0.03, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  size: 0.026, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
 }));
 points.frustumCulled = false;
 scene.add(points);
@@ -115,7 +115,7 @@ function open(dirVec) {
     const r = Math.hypot(x, y, z) || 1;
     const facing = (x * openDir.x + y * openDir.y + z * openDir.z) / r;
     if (facing > 0.2) {
-      const k = (facing - 0.2) * (r / R_TIGHT) * 7;
+      const k = (facing - 0.2) * (r / R_TIGHT) * 4.5;
       vel[i * 3] += openDir.x * k; vel[i * 3 + 1] += openDir.y * k; vel[i * 3 + 2] += openDir.z * k;
     }
   }
@@ -143,7 +143,7 @@ stage.run((dt) => {
   const relief = opened ? THREE.MathUtils.smoothstep(t - openAt, 0, 9) : 0;
   const build = THREE.MathUtils.smoothstep(t, 0, BUILD) * (1 - relief * 0.6);
   const R = THREE.MathUtils.lerp(R_START, R_TIGHT, build) + relief * 0.5;
-  const speed = 1.1 + build * 1.6;
+  const speed = 1.0 + build * 1.05;
   const turb = 1.25 - relief * 0.75;               // 흐름장의 세기: 풀려도 완전히 사라지지 않음
   const holeCos = opened ? THREE.MathUtils.lerp(0.95, 0.55, Math.min((t - openAt) / 1.5, 1)) : 2;
   updateIntent(t);
@@ -191,7 +191,7 @@ stage.run((dt) => {
       const e = exitDir[g], a = relief * 0.8;
       dx = dx * (1 - a) + e.x * 2.2 * a; dy = dy * (1 - a) + e.y * 2.2 * a; dz = dz * (1 - a) + e.z * 2.2 * a;
     }
-    const sp = speed * (1 + heat[i] * 0.6);
+    const sp = speed * (1 + heat[i] * 0.35);
     vel[ix] += (dx * sp - vel[ix]) * steer;
     vel[ix + 1] += (dy * sp - vel[ix + 1]) * steer;
     vel[ix + 2] += (dz * sp - vel[ix + 2]) * steer;
@@ -221,9 +221,9 @@ stage.run((dt) => {
 
     // 색: 제 빛깔 → 마찰이 클수록 붉게, 아주 크면 하얗게
     const h = heat[i];
-    c.copy(COLORS[g]).multiplyScalar(0.55 + 0.25 * relief);
-    if (h > 0.08) c.lerp(RED, Math.min((h - 0.08) * 2.2, 1) * 0.85);
-    if (h > 0.45) c.lerp(HOT, Math.min((h - 0.45) * 2.5, 1) * 0.8);
+    c.copy(COLORS[g]).multiplyScalar(0.5 + 0.2 * relief);
+    if (h > 0.1) c.lerp(RED, Math.min((h - 0.1) * 2, 1) * 0.6);
+    if (h > 0.5) c.lerp(HOT, Math.min((h - 0.5) * 2, 1) * 0.4);
     col[ix] = c.r; col[ix + 1] = c.g; col[ix + 2] = c.b;
   }
   geo.attributes.position.needsUpdate = true;
@@ -237,17 +237,17 @@ stage.run((dt) => {
     mp[v] = bx * R * wob; mp[v + 1] = by * R * wob; mp[v + 2] = bz * R * wob;
     const f = bx * openDir.x + by * openDir.y + bz * openDir.z;
     const hole = opened ? THREE.MathUtils.smoothstep(f, holeCos - 0.15, holeCos) : 0;
-    const a = (0.012 + build * 0.028) * (1 - hole) * (1 - relief * 0.4);
+    const a = (0.01 + build * 0.02) * (1 - hole) * (1 - relief * 0.4);
     memCol[v] = 0.75 * a; memCol[v + 1] = 0.7 * a; memCol[v + 2] = a;
   }
   memGeo.attributes.position.needsUpdate = true;
   memGeo.attributes.color.needsUpdate = true;
 
   // 잔상과 빛 번짐: 압력이 클수록 강해지고, 열리는 순간 한 번 크게
-  after.uniforms.damp.value = 0.8 + build * 0.12;
+  after.uniforms.damp.value = 0.72 + build * 0.1;
   if (bloomPass) {
-    const pop = opened ? Math.exp(-(t - openAt) * 2) * 0.7 : 0;
-    bloomPass.strength = BLOOM_BASE + build * 0.35 + pop;
+    const pop = opened ? Math.exp(-(t - openAt) * 2) * 0.35 : 0;
+    bloomPass.strength = BLOOM_BASE + build * 0.15 + pop;
   }
 
   // 열린 뒤 카메라가 물러나 빠져나가는 흐름을 보여 줌
