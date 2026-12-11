@@ -1,5 +1,5 @@
 // 9월
-// 알고리즘: 정점 셰이더(onBeforeCompile)에서 3D 심플렉스 노이즈(FBM)로 구의 표면을 변위.
+// 알고리즘: 정점 셰이더(onBeforeCompile)에서 3D 심플렉스 노이즈로 구의 표면을 변위.
 //          한 점에서 시작되는 불규칙한 통증(국소 노이즈 + 퍼지는 물결)과 전체의 불안한 일렁임,
 //          안도에 이르면 진폭이 잦아들고 색이 붉은빛에서 푸른빛으로 보간됨. 법선은 셰이더에서 다시 계산.
 import * as THREE from 'three';
@@ -87,13 +87,9 @@ float snoise(vec3 v) {
   m = m * m;
   return 105.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
-float fbm(vec3 p) {
-  float v = 0.0, a = 0.5;
-  for (int k = 0; k < 4; k++) { v += a * snoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
-  return v;
-}`;
+`;
 
-const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.18 });
+const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.4 });
 sphereMat.onBeforeCompile = (shader) => {
   Object.assign(shader.uniforms, uniforms);
   const header = /* glsl */`
@@ -105,18 +101,19 @@ ${NOISE}
 // 표면의 한 점(단위 방향 n)이 얼마나 밀려 나오는지
 float disp(vec3 n, out float hurt) {
   float tense = uAnx * (1.0 - uCalm);
-  float slow = uTime * (0.25 + 0.55 * tense);
-  float d = fbm(n * 1.7 + vec3(0.0, slow, slow * 0.6)) * (0.035 + 0.16 * tense);
+  float slow = uTime * (0.18 + 0.3 * tense);
+  // 큰 물결 두 겹만: 울퉁불퉁한 덩어리가 생기지 않게 낮은 주파수로 부드럽게
+  float d = (snoise(n * 1.1 + vec3(0.0, slow, slow * 0.6)) * 0.7 + snoise(n * 2.0 - vec3(slow * 0.5)) * 0.3) * (0.015 + 0.04 * tense);
   float dp = distance(n, uPainDir);
   float near = exp(-dp * 2.4);
-  float sharp = pow(max(0.0, 1.0 - dp * 1.25), 3.0) * (0.55 + 0.45 * snoise(n * 7.0 + uTime * 2.4));
+  float sharp = pow(max(0.0, 1.0 - dp * 1.4), 2.0);
   float dt = distance(n, uTouchDir);
   float touch = uTouch * exp(-dt * dt * 9.0) * (1.0 - uCalm);
   hurt = clamp(uPain * near + touch * 0.8, 0.0, 1.5);
-  d += sin(dp * 16.0 - uTime * 8.0) * near * uPain * 0.045;   // 통증에서 퍼지는 물결
-  d += sharp * (uPain * 0.32 + touch * 0.22);                    // 아픈 곳이 날카롭게 솟음
+  d += sin(dp * 12.0 - uTime * 6.0) * near * uPain * 0.012;   // 통증에서 퍼지는 잔물결
+  d += sharp * (uPain * 0.07 + touch * 0.04);                    // 아픈 곳이 살짝 부풂
   d += sin(uTime * 0.9) * 0.025 * uCalm;                         // 안도: 고른 숨
-  if (uExhale >= 0.0) d += exp(-pow((dp - uExhale) * 3.0, 2.0)) * 0.07 * (1.0 - uExhale / 2.2);
+  if (uExhale >= 0.0) d += exp(-pow((dp - uExhale) * 3.0, 2.0)) * 0.035 * (1.0 - uExhale / 2.2);
   return d;
 }`;
   shader.vertexShader = shader.vertexShader
@@ -166,7 +163,7 @@ totalEmissiveRadiance += vec3(1.0, 0.3, 0.18) * pow(clamp(vHurt, 0.0, 1.2), 2.0)
 float fres = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 3.0);
 totalEmissiveRadiance += fres * mix(vec3(0.55, 0.06, 0.08), vec3(0.18, 0.38, 0.95), uCalm) * 0.7;`);
 };
-const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 160), sphereMat);
+const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 192, 128), sphereMat);
 sphere.frustumCulled = false; // 표면이 원래 경계보다 솟아오를 수 있음
 scene.add(sphere);
 
