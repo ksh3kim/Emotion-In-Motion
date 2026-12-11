@@ -2,7 +2,8 @@
 // 알고리즘: 약 2만 개 입자가 ABC 흐름장(발산이 없는 혼돈 흐름)을 관성 있게 따라 흐름.
 //          다섯 갈래(색)는 저마다 천천히 바뀌는 고집 방향을 가지고, 닫힌 막 안에서 압력이 커질수록 빨라지고 좁아짐.
 //          공간 격자로 서로 반대로 흐르는 곳(마찰)을 찾아 그 입자들을 달아오르게 함.
-//          막에 틈이 열리면 흐름장 진폭이 줄고 각자 조금씩 다른 각도로 정렬되어 빠져나감(일부만 풀림).
+//          막에 틈이 열리면 일부는 빠져나가고, 남은 흐름은 후반에 갈수록 소용돌이가 잦아들어
+//          저마다 살짝 기운 궤도로 같은 방향을 함께 돎(늦게서야 통하기 시작함).
 import * as THREE from 'three';
 import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { createStage, addStarfield } from '../stage.js';
@@ -25,7 +26,9 @@ const G = 5, PER = 3800, N = G * PER;
 const R_START = 2.5, R_TIGHT = 1.75;   // 막의 반지름: 압력이 커지며 좁아짐
 const BUILD = 15;                       // 압력이 최고조에 이르는 시간(초)
 const AUTO_OPEN = 17;                   // 클릭하지 않으면 저절로 틈이 열리는 시각
-const ESCAPE_R = 9;                     // 빠져나간 입자가 다시 안으로 돌아오는 거리
+const ESCAPE_R = 9;                     // 이만큼 멀어지면 사라짐 (다시 돌아오지 않음)
+const LEAVE = 45;                       // 틈으로 빠져나가는 입자 비율(%)
+const HARMONY_FROM = 5, HARMONY_TO = 15; // 열린 뒤 남은 흐름이 한 방향으로 맞춰지기 시작·끝나는 시간(초)
 const COLORS = ['#9d8cff', '#5f9dff', '#ff7fa8', '#5fe0c0', '#ffcf6a'].map((h) => new THREE.Color(h));
 const HOT = new THREE.Color('#fff0dc'), RED = new THREE.Color('#ff4a32');
 
@@ -33,6 +36,7 @@ const HOT = new THREE.Color('#fff0dc'), RED = new THREE.Color('#ff4a32');
 const pos = new Float32Array(N * 3);
 const vel = new Float32Array(N * 3);
 const heat = new Float32Array(N);
+const gone = new Uint8Array(N);
 const col = new Float32Array(N * 3);
 const geo = new THREE.BufferGeometry();
 geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -63,6 +67,8 @@ scene.add(membrane);
 // ---------- 갈래의 고집 방향 (부드럽게 바뀜) ----------
 const intent = COLORS.map(() => new THREE.Vector3());
 const exitDir = COLORS.map(() => new THREE.Vector3());
+const orbitAxis = COLORS.map((_, g) => new THREE.Vector3(Math.sin(g * 2.3) * 0.28, 1, Math.cos(g * 1.9) * 0.28).normalize());
+const orbitR = COLORS.map((_, g) => 1.0 + g * 0.13);
 const gOff = COLORS.map((_, g) => new THREE.Vector3(Math.sin(g * 2.1) * 3, Math.cos(g * 1.3) * 3, Math.sin(g * 0.7 + 1) * 3));
 function updateIntent(t) {
   for (let g = 0; g < G; g++) {
@@ -91,6 +97,7 @@ function spawn(i, rMax) {
   pos[i * 3] = tmp.x; pos[i * 3 + 1] = tmp.y; pos[i * 3 + 2] = tmp.z;
   vel[i * 3] = vel[i * 3 + 1] = vel[i * 3 + 2] = 0;
   heat[i] = 0;
+  gone[i] = 0;
 }
 function reset() {
   t = 0; openAt = Infinity; dollyUntil = 0;
@@ -145,6 +152,7 @@ stage.run((dt) => {
   const R = THREE.MathUtils.lerp(R_START, R_TIGHT, build) + relief * 0.5;
   const speed = 1.0 + build * 1.05;
   const turb = 1.25 - relief * 0.75;               // 흐름장의 세기: 풀려도 완전히 사라지지 않음
+  const harmony = opened ? THREE.MathUtils.smoothstep(t - openAt, HARMONY_FROM, HARMONY_TO) : 0;
   const holeCos = opened ? THREE.MathUtils.lerp(0.95, 0.55, Math.min((t - openAt) / 1.5, 1)) : 2;
   updateIntent(t);
   const hasMouse = stage.pointerOnPlane(mouse) !== null;
@@ -164,6 +172,7 @@ stage.run((dt) => {
   const steer = 1 - Math.exp(-2.6 * dt);
   for (let i = 0; i < N; i++) {
     const ix = i * 3;
+    if (gone[i]) { col[ix] = col[ix + 1] = col[ix + 2] = 0; continue; }
     const g = (i / PER) | 0;
     const x = pos[ix], y = pos[ix + 1], z = pos[ix + 2];
 
@@ -181,13 +190,31 @@ stage.run((dt) => {
       conflict = 1 - Math.hypot(cSx[ci], cSy[ci], cSz[ci]) / (cMag[ci] + 1e-5);
       conflict *= Math.min(cCnt[ci] / 60, 1);
     }
-    heat[i] += (conflict * (1 - relief * 0.7) - heat[i]) * (1 - Math.exp(-4 * dt));
+    heat[i] += (conflict * (1 - relief * 0.7) * (1 - harmony) - heat[i]) * (1 - Math.exp(-4 * dt));
 
     // 원하는 속도: 흐름장 + 고집 + (열린 뒤) 출구 방향
     const it = intent[g];
-    const tb = (i % 100) >= 62 ? 1.2 : turb; // 남아 맴도는 입자는 계속 소용돌이침
+    const stays = (i % 100) >= LEAVE;
+    const tb = stays ? 1.2 * (1 - harmony * 0.85) : turb; // 남은 흐름의 소용돌이는 후반에 잦아듦
     let dx = fx * tb + it.x * 0.9, dy = fy * tb + it.y * 0.9, dz = fz * tb + it.z * 0.9;
-    if (opened && (i % 100) < 62) { // 열려도 일부는 안에 남아 계속 맴돎
+    if (stays && harmony > 0) {
+      // 후반: 남은 다섯 갈래가 저마다 살짝 기운 궤도로, 그러나 같은 방향으로 함께 돎
+      const ax = orbitAxis[g];
+      const along = x * ax.x + y * ax.y + z * ax.z;
+      const px = x - ax.x * along, py = y - ax.y * along, pz = z - ax.z * along;
+      const pr = Math.hypot(px, py, pz) || 1e-5;
+      const tx = ax.y * pz - ax.z * py, ty = ax.z * px - ax.x * pz, tz = ax.x * py - ax.y * px;
+      const tl = Math.hypot(tx, ty, tz) || 1e-5;
+      const jit = ((i * 7919) % 997) / 997; // 입자마다 조금씩 다른 궤도 반지름과 속도 → 고리를 따라 고르게 퍼짐
+      const rr = (orbitR[g] + (jit - 0.5) * 0.3 - pr) * 1.6 / pr;
+      const ts = 1.5 * (0.7 + jit * 0.6);
+      const ox = (tx / tl) * ts + px * rr - ax.x * along * 1.4;
+      const oy = (ty / tl) * ts + py * rr - ax.y * along * 1.4;
+      const oz = (tz / tl) * ts + pz * rr - ax.z * along * 1.4;
+      const hm = harmony * 0.95;
+      dx = dx * (1 - hm) + ox * hm; dy = dy * (1 - hm) + oy * hm; dz = dz * (1 - hm) + oz * hm;
+    }
+    if (opened && !stays) { // 열리면 일부는 틈으로 빠져나감
       const e = exitDir[g], a = relief * 0.8;
       dx = dx * (1 - a) + e.x * 2.2 * a; dy = dy * (1 - a) + e.y * 2.2 * a; dz = dz * (1 - a) + e.z * 2.2 * a;
     }
@@ -199,7 +226,7 @@ stage.run((dt) => {
     // 막의 압력 (틈 쪽은 열려 있음)
     const r = Math.hypot(x, y, z) || 1e-5;
     const facing = (x * openDir.x + y * openDir.y + z * openDir.z) / r;
-    if (r > R && (facing < holeCos || (i % 100) >= 62)) {
+    if (r > R && (facing < holeCos || stays)) {
       const k = (r - R) * 48 * dt / r;
       vel[ix] -= x * k; vel[ix + 1] -= y * k; vel[ix + 2] -= z * k;
     }
@@ -217,11 +244,11 @@ stage.run((dt) => {
     }
 
     pos[ix] += vel[ix] * dt; pos[ix + 1] += vel[ix + 1] * dt; pos[ix + 2] += vel[ix + 2] * dt;
-    if (r > ESCAPE_R) spawn(i, 0.9);
+    if (r > ESCAPE_R) gone[i] = 1;
 
     // 색: 제 빛깔 → 마찰이 클수록 붉게, 아주 크면 하얗게
     const h = heat[i];
-    c.copy(COLORS[g]).multiplyScalar(0.5 + 0.2 * relief);
+    c.copy(COLORS[g]).multiplyScalar(gone[i] ? 0 : 0.5 + 0.2 * relief + 0.35 * harmony);
     if (h > 0.1) c.lerp(RED, Math.min((h - 0.1) * 2, 1) * 0.6);
     if (h > 0.5) c.lerp(HOT, Math.min((h - 0.5) * 2, 1) * 0.4);
     col[ix] = c.r; col[ix + 1] = c.g; col[ix + 2] = c.b;
@@ -237,7 +264,7 @@ stage.run((dt) => {
     mp[v] = bx * R * wob; mp[v + 1] = by * R * wob; mp[v + 2] = bz * R * wob;
     const f = bx * openDir.x + by * openDir.y + bz * openDir.z;
     const hole = opened ? THREE.MathUtils.smoothstep(f, holeCos - 0.15, holeCos) : 0;
-    const a = (0.01 + build * 0.02) * (1 - hole) * (1 - relief * 0.4);
+    const a = (0.01 + build * 0.02) * (1 - hole) * (1 - relief * 0.4) * (1 - harmony * 0.85);
     memCol[v] = 0.75 * a; memCol[v + 1] = 0.7 * a; memCol[v + 2] = a;
   }
   memGeo.attributes.position.needsUpdate = true;
