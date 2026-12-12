@@ -1,7 +1,8 @@
 // 10월 — 초면에서 구면으로
 // 알고리즘: 군집의 끌림·밀어냄 규칙을 인물 단위로 옮긴 다가섬-물러섬 움직임(스프링 추종) →
 //          연결되면 실이 팽팽해지고 그 위로 빛 신호가 오감 →
-//          모두 이어지면 저마다 기울기가 다른 대원(great circle) 궤도를 함께 돌며, 그 자취가 하나의 구면을 엮음.
+//          모두 이어지면 원자 모형처럼 핵(나) 둘레의 기울어진 타원 궤도를 생기 있게 휘돌며(양 끝에서 빨라짐),
+//          궤도면이 저마다 천천히 세차운동해 자취가 하나의 구면을 엮음.
 import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -26,7 +27,7 @@ const F = FRIEND_COLORS.length;
 const R = 2.2;                 // 함께 이룰 구면의 반지름
 const AUTO_FIRST = 7, AUTO_GAP = 3.2; // 클릭하지 않을 때 저절로 이어지는 시각과 간격
 const TOGETHER_DELAY = 2.2;    // 모두 이어진 뒤 함께 돌기 시작하기까지
-const THREAD_PTS = 40, TRAIL_PTS = 240;
+const THREAD_PTS = 40, TRAIL_PTS = 150;
 
 // ---------- 공용 텍스처 ----------
 function glowTexture() {
@@ -94,6 +95,27 @@ function writeLine(line, pts, cols, count) {
 // ---------- 나와 다섯 친구 ----------
 const me = orb(ME_COLOR, 0.2);
 const meLight = new THREE.PointLight(ME_COLOR, 3, 0, 1.6);
+// 나 = 원자핵처럼 작은 알갱이들이 뭉친 덩어리
+me.body.visible = false;
+const nucleus = new THREE.Group();
+me.group.add(nucleus);
+const nucleons = [];
+{
+  const ga = Math.PI * (3 - Math.sqrt(5));
+  const mats = [
+    new THREE.MeshStandardMaterial({ color: ME_COLOR, emissive: ME_COLOR, emissiveIntensity: 0.55, roughness: 0.35 }),
+    new THREE.MeshStandardMaterial({ color: '#e6fff8', emissive: '#9ff3e4', emissiveIntensity: 0.35, roughness: 0.35 }),
+  ];
+  const g = new THREE.SphereGeometry(0.068, 20, 14);
+  for (let i = 0; i < 14; i++) {
+    const y = 1 - (i / 13) * 2, r = Math.sqrt(1 - y * y);
+    const base = new THREE.Vector3(Math.cos(i * ga) * r, y, Math.sin(i * ga) * r).multiplyScalar(0.12);
+    const m = new THREE.Mesh(g, mats[i % 2]);
+    m.position.copy(base);
+    nucleus.add(m);
+    nucleons.push({ m, base });
+  }
+}
 scene.add(meLight);
 const friends = FRIEND_COLORS.map((color, i) => {
   const o = orb(color, 0.13);
@@ -111,18 +133,23 @@ const friends = FRIEND_COLORS.map((color, i) => {
     u: new THREE.Vector3(), v: new THREE.Vector3(), theta: 0, bright: 0.3,
   };
 });
-// 궤도면의 법선을 고르게 흩어 두면 자취가 겹쳐 구면을 이룸
-const normals = [[0.1, 1, 0.15], [0.95, 0.3, 0.1], [-0.35, 0.45, 0.85], [0.4, -0.2, 0.9], [-0.85, 0.5, -0.3]];
+// 원자 모형처럼: 긴 축이 고르게 돌아가며 놓인 납작한 타원 궤도들 (크기·납작함·세차 속도는 저마다 다름)
 friends.forEach((f, i) => {
-  const n = new THREE.Vector3(...normals[i]).normalize();
-  f.u.set(1, 0, 0).cross(n).normalize();
-  if (f.u.lengthSq() < 0.01) f.u.set(0, 0, 1);
-  f.v.copy(n).cross(f.u).normalize();
+  const phi = (i / F) * Math.PI + 0.2;
+  f.u0 = new THREE.Vector3(Math.cos(phi), Math.sin(phi), 0);                              // 긴 축
+  f.v0 = new THREE.Vector3(-Math.sin(phi) * 0.3, Math.cos(phi) * 0.3, 1).normalize();      // 짧은 축(주로 깊이 방향)
+  f.axis = new THREE.Vector3(Math.sin(i * 2.3) * 0.4, 1, Math.cos(i * 1.7) * 0.4).normalize(); // 세차 축
+  f.a = 2.5 + (i % 3) * 0.18;
+  f.b = 0.72 + (i % 2) * 0.22;
+  f.prec = (i % 2 ? 1 : -1) * (0.08 + i * 0.025);
+  f.omega = 2.0 + i * 0.17;
+  f.guide = makeLine(129, 1.2);
 });
+const guidePts = new Float32Array(129 * 3), guideCol = new Float32Array(129 * 3);
 
 const ripple = shell(ME_COLOR);
 const sphereShell = shell(new THREE.Color('#bfeee6'));
-sphereShell.scale.setScalar(R);
+sphereShell.scale.setScalar(2.75);
 
 // 대화처럼 실 위를 오가는 빛
 const PULSES = F * 3;
@@ -181,7 +208,7 @@ stage.onRestart(() => {
   controls.target.set(0, 0, 0);
 });
 
-const lineRes = () => friends.forEach((f) => { f.thread.material.resolution.set(innerWidth, innerHeight); f.trail.material.resolution.set(innerWidth, innerHeight); });
+const lineRes = () => friends.forEach((f) => [f.thread, f.trail, f.guide].forEach((l) => l.material.resolution.set(innerWidth, innerHeight)));
 window.addEventListener('resize', lineRes);
 lineRes();
 
@@ -207,11 +234,15 @@ stage.run((dt) => {
   me.glow.material.opacity = 0.25 + n * 0.04 + beat * 0.15;
   meLight.intensity = 2 + n * 0.8 + together * 2;
   me.group.position.y = Math.sin(t * 0.8) * 0.12 * together; // 들떠서 둥실
+  nucleus.rotation.y += dt * (0.5 + together);
+  nucleus.rotation.x += dt * 0.3 * (0.5 + together);
+  nucleons.forEach((p, k) => p.m.position.copy(p.base).multiplyScalar(1 + Math.sin(t * 3.2 + k * 2.1) * 0.06 + beat * 0.12));
 
   if (together > 0 && !togetherStarted) {
     togetherStarted = true;
     friends.forEach((f) => {
-      f.theta = Math.atan2(f.pos.dot(f.v), f.pos.dot(f.u));
+      f.u.copy(f.u0).applyAxisAngle(f.axis, t * f.prec); f.v.copy(f.v0).applyAxisAngle(f.axis, t * f.prec);
+      f.theta = Math.atan2(f.pos.dot(f.v) / f.b, f.pos.dot(f.u) / f.a);
       for (let k = 0; k < TRAIL_PTS; k++) f.trailPts.set([f.pos.x, f.pos.y, f.pos.z], k * 3); // 이전 자취는 지우고 새로 그림
     });
   }
@@ -230,12 +261,13 @@ stage.run((dt) => {
     if (f.i === 1) target.y += Math.abs(Math.sin(t * 2.4)) * 0.3 * (linked ? 1 : 0.4); // 통통 튀는 아이
     if (f.i === 3) { target.x += Math.sin(t * 3.1) * 0.12; target.z += Math.cos(t * 3.1) * 0.12; } // 빙글빙글 도는 아이
 
-    // 2) 함께: 저마다 기울어진 대원 궤도를 돎 (속도도 들떠서 들쭉날쭉)
+    // 2) 함께: 핵 둘레의 타원 궤도를 휘돎 — 긴 축 끝에서 휙 빨라졌다가 옆구리에서 느려짐
+    f.u.copy(f.u0).applyAxisAngle(f.axis, t * f.prec);
+    f.v.copy(f.v0).applyAxisAngle(f.axis, t * f.prec);
     if (together > 0) {
-      f.theta += dt * (0.95 + Math.sin(t * 0.8 + f.i) * 0.35);
-      const rr = R + Math.sin(t * 3 + f.i * 1.3) * 0.08;
-      tmp.copy(f.u).multiplyScalar(Math.cos(f.theta) * rr).addScaledVector(f.v, Math.sin(f.theta) * rr);
-      tmp.y += me.group.position.y;
+      f.theta += dt * f.omega * (1 + 0.55 * Math.cos(2 * f.theta)) * (0.4 + 0.6 * together);
+      tmp.copy(f.u).multiplyScalar(Math.cos(f.theta) * f.a).addScaledVector(f.v, Math.sin(f.theta) * f.b);
+      tmp.add(me.group.position);
       target.lerp(tmp, together);
     }
 
@@ -245,7 +277,7 @@ stage.run((dt) => {
       if (d < 1.6) target.addScaledVector(tmp.copy(mouse).sub(f.pos), (1 - d / 1.6) * 0.35);
     }
 
-    f.pos.lerp(target, 1 - Math.exp(-(together > 0 ? 6 : 2.2) * dt));
+    f.pos.lerp(target, 1 - Math.exp(-(together > 0 ? 6 + 24 * together : 2.2) * dt));
     f.group.position.copy(f.pos);
     f.bright += ((linked ? 1 : 0.3) - f.bright) * (1 - Math.exp(-3 * dt));
     f.body.material.emissiveIntensity = f.bright * 0.9;
@@ -255,7 +287,7 @@ stage.run((dt) => {
     // 실: 나와 친구 사이. 처음엔 닿을 듯 말 듯 희미하게 끊기고, 이어지면 팽팽하게 떨림
     const reach = smooth(3.4, 2.9, f.pos.length());
     const attempt = linked ? 0 : reach * Math.pow(0.5 + 0.5 * Math.sin(t * 5 + f.phase * 3), 3) * 0.6;
-    const solid = linked ? smooth(0, 0.6, since) * (1 - woven * 0.55) : 0;
+    const solid = linked ? smooth(0, 0.6, since) * (1 - together * 0.85) : 0;
     const alpha = Math.max(attempt, solid);
     const sag = linked ? 0.18 : 0.7;
     mid.copy(f.pos).multiplyScalar(0.5);
@@ -295,6 +327,16 @@ stage.run((dt) => {
     }
     writeLine(f.trail, f.trailPts, trailCol, TRAIL_PTS);
 
+    // 궤도선: 원자 모형의 가는 타원
+    for (let k = 0; k < 129; k++) {
+      const th = (k / 128) * Math.PI * 2;
+      tmp.copy(f.u).multiplyScalar(Math.cos(th) * f.a).addScaledVector(f.v, Math.sin(th) * f.b).add(me.group.position);
+      guidePts.set([tmp.x, tmp.y, tmp.z], k * 3);
+      c.copy(f.color).multiplyScalar(0.22 * together);
+      guideCol.set([c.r, c.g, c.b], k * 3);
+    }
+    writeLine(f.guide, guidePts, guideCol, 129);
+
     // 함께일 때 가끔 흩날리는 작은 빛
     if (together > 0.5 && Math.random() < dt * 7) {
       const s = sNext; sNext = (sNext + 1) % SPARK;
@@ -327,9 +369,9 @@ stage.run((dt) => {
 
   // 마지막: 자취가 엮은 자리에 구면이 은은히 드러남
   sphereShell.position.copy(me.group.position);
-  sphereShell.material.uniforms.uOpacity.value = woven * 0.35;
+  sphereShell.material.uniforms.uOpacity.value = woven * 0.16;
   sphereShell.rotation.y += dt * 0.1;
   if (bloomPass) bloomPass.strength = 0.45 + together * 0.15;
   controls.autoRotate = together > 0.5;
-  controls.autoRotateSpeed = 0.35;
+  controls.autoRotateSpeed = 0.25;
 });
