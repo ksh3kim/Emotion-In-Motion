@@ -4,7 +4,6 @@
 //          집을 누르면 그 식구들이 원째로 길을 따라 한가운데로 오고, 도착한 원들은 서로 겹쳐 벤 다이어그램을 이룸(겹친 곳일수록 따뜻함).
 //          모두 모이면 원들이 하나의 큰 원(합집합)으로 합쳐지고, 식구들은 황금각 나선 자리에 앉았다가 둥근 지붕으로 올라앉음.
 import * as THREE from 'three';
-import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { createStage, addStarfield } from '../stage.js';
 
 const stage = createStage({
@@ -50,6 +49,7 @@ for (let i = 0; i < GRID; i++) for (let j = 0; j < GRID; j++) {
   tPos.set([x, height(x, z), z], k * 3);
   tDist[k] = Math.hypot(x, z);
 }
+const baseY = Float32Array.from({ length: GRID * GRID }, (_, k) => tPos[k * 3 + 1]);
 const terrainGeo = new THREE.BufferGeometry();
 terrainGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
 terrainGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
@@ -66,13 +66,6 @@ function glowTexture() {
 }
 const GLOW = glowTexture();
 
-// ---------- 집 이름표 (손글씨) ----------
-const labelRenderer = new CSS2DRenderer();
-Object.assign(labelRenderer.domElement.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '1' });
-document.body.appendChild(labelRenderer.domElement);
-function resizeLabels() { labelRenderer.setSize(innerWidth, innerHeight); }
-addEventListener('resize', resizeLabels);
-resizeLabels();
 
 // ---------- 집합(원) ----------
 function ringMesh(color) {
@@ -94,14 +87,11 @@ const families = FAMILIES.map((d, f) => {
   const venn = new THREE.Vector3(Math.cos(va) * VENN_R, 0.02, Math.sin(va) * VENN_R);
   const color = WARM[f % WARM.length];
   const set = ringMesh(color);
-  const el = document.createElement('div');
-  el.className = 'home-label';
-  el.textContent = d.name;
-  Object.assign(el.style, { fontFamily: 'var(--pen)', fontSize: '27px', color: '#' + color.getHexString(), opacity: '0.85', transition: 'opacity .4s', textShadow: '0 0 12px rgba(0,0,0,.8)' });
-  const label = new CSS2DObject(el);
-  label.position.set(0, 0.7, 0);
-  set.group.add(label);
-  return { ...d, f, home, venn, color, set, el, label, center: home.clone(), calledAt: Infinity, side: f % 2 ? 1 : -1, hover: 0 };
+  // 부르는 순간 집에서 솟는 빛기둥
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.22, 1, 24, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  beam.position.copy(home);
+  scene.add(beam);
+  return { ...d, f, home, venn, color, set, beam, center: home.clone(), calledAt: Infinity, side: f % 2 ? 1 : -1, hover: 0 };
 });
 
 // ---------- 식구들 ----------
@@ -166,21 +156,43 @@ scene.add(lantern);
 const hearth = new THREE.PointLight(0xffb36b, 0, 0, 1.4);
 hearth.position.set(0, 0.6, 0);
 scene.add(hearth);
-const EMB = 260;
+const EMB = 700;
 const ePos = new Float32Array(EMB * 3), eVel = new Float32Array(EMB * 3), eCol = new Float32Array(EMB * 3), eLife = new Float32Array(EMB), eBase = new Float32Array(EMB * 3);
 const emberGeo = new THREE.BufferGeometry();
 emberGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
 emberGeo.setAttribute('color', new THREE.BufferAttribute(eCol, 3));
-const embers = new THREE.Points(emberGeo, new THREE.PointsMaterial({ size: 0.06, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+const embers = new THREE.Points(emberGeo, new THREE.PointsMaterial({ size: 0.17, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
 embers.frustumCulled = false;
 scene.add(embers);
 let eNext = 0;
+// 등불: 다 모인 뒤 하늘로 천천히 떠오름
+function launchLantern(burst) {
+  const s = eNext; eNext = (eNext + 1) % EMB;
+  const ang = Math.random() * Math.PI * 2, r = burst ? Math.random() * 2.2 : Math.random() * 1.8;
+  ePos.set([Math.cos(ang) * r, 0.3 + Math.random() * 1.2, Math.sin(ang) * r], s * 3);
+  const up = burst ? 0.6 + Math.random() * 0.9 : 0.25 + Math.random() * 0.35;
+  eVel.set([Math.cos(ang) * (burst ? 0.35 : 0.08), up, Math.sin(ang) * (burst ? 0.35 : 0.08)], s * 3);
+  const col = WARM[(Math.random() * WARM.length) | 0];
+  eBase.set([col.r, col.g, col.b], s * 3);
+  eLife[s] = burst ? 7 + Math.random() * 3 : 8;
+}
+// 다 모인 뒤 하늘로 솟는 빛기둥
+const pillar = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xffb46e, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+pillar.position.y = 4.2;
+pillar.scale.set(1.3, 9, 1);
+scene.add(pillar);
+const NIGHT = new THREE.Color(0x05040a), GLOWSKY = new THREE.Color(0x2a1208);
+// 식구들이 지나간 길: 땅에 온기로 남음
+const roadWarm = new Float32Array(GRID * GRID);
+const waves = []; // 땅을 타고 번지는 물결 { t0, x, z, amp }
 
 // ---------- 상태 ----------
-let t = 0, allAt = Infinity, lastCall = 0, nextAuto = IDLE_AUTO;
+let t = 0, allAt = Infinity, lastCall = 0, nextAuto = IDLE_AUTO, climaxed = false;
 const cue = document.querySelector('.cue');
 function reset() {
-  t = 0; allAt = Infinity; lastCall = 0; nextAuto = IDLE_AUTO;
+  t = 0; allAt = Infinity; lastCall = 0; nextAuto = IDLE_AUTO; climaxed = false;
+  waves.length = 0; roadWarm.fill(0);
+  scene.background.copy(NIGHT);
   families.forEach((fam) => { fam.calledAt = Infinity; fam.center.copy(fam.home); });
   trLife.fill(0); trCol.fill(0); eLife.fill(0); eCol.fill(0);
   cue?.classList.add('gone');
@@ -247,16 +259,38 @@ stage.run((dt) => {
     fam.center.set(u * u * a.x + 2 * u * e * ctl.x + e * e * b.x, 0, u * u * a.z + 2 * u * e * ctl.z + e * e * b.z);
     fam.center.y = height(fam.center.x, fam.center.z) + 0.03 + Math.sin(k * Math.PI) * 0.18;
     fam.moving = k > 0 && k < 1;
+    if (k >= 1 && !fam.arrived) waves.push({ t0: t, x: fam.venn.x, z: fam.venn.z, amp: 0.5 }); // 도착: 땅이 반갑게 출렁임
     fam.arrived = k >= 1;
     if (fam.arrived) arrived++;
     fam.hover += ((hovered === fam ? 1 : 0) - fam.hover) * (1 - Math.exp(-8 * dt));
   });
   if (arrived === F && allAt === Infinity) allAt = t;
+  if (allAt !== Infinity && !climaxed && t - allAt > 2) { // 하나가 되는 순간: 온 땅으로 퍼지는 큰 물결과 피어오르는 등불
+    climaxed = true;
+    waves.push({ t0: t, x: 0, z: 0, amp: 1.4 });
+    for (let n = 0; n < 280; n++) launchLantern(true);
+  }
   const unionK = allAt === Infinity ? 0 : smooth(1.2, 4, t - allAt);
   const domeK = allAt === Infinity ? 0 : smooth(6.5, 11, t - allAt);
   const domeE = domeK * domeK * (3 - 2 * domeK);
   const spin = allAt === Infinity ? 0 : (t - allAt) * 0.1 * unionK;
   const gathered = arrived / F;
+
+  // 지나가는 길의 땅을 데움
+  families.forEach((fam) => {
+    if (!fam.moving) return;
+    const ci = Math.round((fam.center.x / SIZE + 0.5) * (GRID - 1)), cj = Math.round((fam.center.z / SIZE + 0.5) * (GRID - 1));
+    for (let di = -4; di <= 4; di++) for (let dj = -4; dj <= 4; dj++) {
+      const i = ci + di, j = cj + dj;
+      if (i < 0 || j < 0 || i >= GRID || j >= GRID) continue;
+      const k = i * GRID + j;
+      const d = Math.hypot(tPos[k * 3] - fam.center.x, tPos[k * 3 + 2] - fam.center.z);
+      if (d < 0.6) roadWarm[k] = Math.max(roadWarm[k], 1 - d / 0.6);
+    }
+  });
+  if (allAt !== Infinity) { scene.background.lerpColors(NIGHT, GLOWSKY, unionK * 0.9); }
+  for (let n = 0; n < 3; n++) if (Math.random() < dt * 8 * Math.max(domeE, unionK * 0.5)) launchLantern(false);
+  pillar.material.opacity = domeE * (0.3 + Math.sin(t * 1.3) * 0.06);
 
   // 원 그리기: 집에선 작게, 오면서 커지고, 모이면 하나의 큰 원으로 흡수됨
   families.forEach((fam) => {
@@ -265,10 +299,14 @@ stage.run((dt) => {
     const r = THREE.MathUtils.lerp(0.55, SET_R, ease(k)) * (1 + fam.hover * 0.15) * (1 - unionK * 0.35);
     fam.set.group.position.copy(fam.center).lerp(tmp.set(0, 0.02, 0), unionK);
     fam.set.group.scale.setScalar(r);
-    fam.label.position.set(0, 0.7 / r, 0); // 원 크기와 상관없이 이름표 높이는 일정하게
     fam.set.line.material.opacity = (0.35 + pulse * 0.25 + fam.hover * 0.4 + (fam.moving ? 0.2 : 0)) * (1 - unionK);
     fam.set.fill.material.opacity = (0.05 + fam.hover * 0.06 + (fam.arrived ? 0.07 : 0)) * (1 - unionK);
-    fam.el.style.opacity = String((0.85 + fam.hover * 0.15 - (fam.arrived ? 0.35 : 0)) * (1 - unionK));
+    // 빛기둥: 부른 순간 높이 솟았다가 가라앉음
+    const ca = t - fam.calledAt;
+    const bk = ca >= 0 ? Math.exp(-ca * 0.9) : 0;
+    fam.beam.scale.set(1, 0.01 + bk * 7, 1);
+    fam.beam.position.set(fam.home.x, fam.home.y + bk * 3.5, fam.home.z);
+    fam.beam.material.opacity = bk * 0.55;
   });
   union.group.scale.setScalar(UNION_R * (0.7 + 0.3 * unionK));
   union.line.material.opacity = unionK * 0.75 * (1 - domeE * 0.6);
@@ -300,7 +338,8 @@ stage.run((dt) => {
       trBase.set([p.color.r, p.color.g, p.color.b], s * 3);
       trLife[s] = 5;
     }
-    let glow = fam.calledAt === Infinity ? 0.55 + fam.hover * 0.6 : 0.85;
+    const candle = 0.85 + 0.15 * Math.sin(t * 7.3 + p.idx) * Math.sin(t * 3.1 + p.idx * 2); // 창가의 촛불처럼 일렁임
+    let glow = (fam.calledAt === Infinity ? 0.6 + fam.hover * 0.7 : 0.95) * candle;
     if (fam.arrived) glow += Math.exp(-(t - fam.calledAt - TRAVEL) * 2.5) * 1.0; // 도착의 반가움
     if (unionK > 0) glow += Math.exp(-Math.pow((t - allAt - 2) * 1.6, 2)) * 0.8;  // 하나가 되는 순간
     if (domeE > 0) glow += domeE * 0.4 * (0.5 + 0.5 * Math.sin(((p.idx % 21) / 21) * Math.PI * 2 + Math.sqrt(p.idx) * 0.9 - t * 1.6));
@@ -311,13 +350,7 @@ stage.run((dt) => {
     gPos.set([p.pos.x, p.pos.y, p.pos.z], i * 3);
     c.copy(p.color).multiplyScalar(glow * 0.8);
     gCol.set([c.r, c.g, c.b], i * 3);
-    if (domeE > 0.6 && Math.random() < dt * 0.35) {
-      const s = eNext; eNext = (eNext + 1) % EMB;
-      ePos.set([p.pos.x, p.pos.y, p.pos.z], s * 3);
-      eVel.set([(Math.random() - 0.5) * 0.15, 0.35 + Math.random() * 0.3, (Math.random() - 0.5) * 0.15], s * 3);
-      eBase.set([p.color.r, p.color.g, p.color.b], s * 3);
-      eLife[s] = 4;
-    }
+
   });
   cores.instanceMatrix.needsUpdate = true;
   glowGeo.attributes.position.needsUpdate = true;
@@ -346,30 +379,43 @@ stage.run((dt) => {
   for (let s = 0; s < EMB; s++) {
     if (eLife[s] <= 0) continue;
     eLife[s] -= dt;
-    ePos[s * 3] += (eVel[s * 3] + Math.sin(t + s) * 0.05) * dt;
+    eVel[s * 3] *= Math.exp(-0.4 * dt); eVel[s * 3 + 2] *= Math.exp(-0.4 * dt);
+    ePos[s * 3] += (eVel[s * 3] + Math.sin(t * 0.7 + s) * 0.06) * dt;
     ePos[s * 3 + 1] += eVel[s * 3 + 1] * dt;
-    ePos[s * 3 + 2] += eVel[s * 3 + 2] * dt;
-    const f = Math.min(eLife[s] / 4, 1) * Math.min((4 - eLife[s]) * 2, 1) * 0.5;
+    ePos[s * 3 + 2] += (eVel[s * 3 + 2] + Math.cos(t * 0.6 + s) * 0.06) * dt;
+    const f = Math.min(eLife[s] / 2.5, 1) * 1.0 * (0.8 + 0.2 * Math.sin(t * 5 + s));
     eCol[s * 3] = eBase[s * 3] * f; eCol[s * 3 + 1] = eBase[s * 3 + 1] * f; eCol[s * 3 + 2] = eBase[s * 3 + 2] * f;
   }
   emberGeo.attributes.position.needsUpdate = true;
   emberGeo.attributes.color.needsUpdate = true;
 
   // 땅: 모일수록 가운데부터 데워짐
+  const live = waves.filter((w) => t - w.t0 < 9);
+  const spread = allAt === Infinity ? 0 : smooth(2, 10, t - allAt); // 하나가 된 뒤 온기가 땅끝까지 번짐
   for (let k = 0; k < GRID * GRID; k++) {
     const d = tDist[k];
-    const fade = Math.max(0, 1 - d / 13);
-    const w = (gathered * 0.6 + unionK * 0.4) * Math.exp(-d * d * 0.07);
-    tCol[k * 3] = (0.12 + w * 0.55) * fade;
-    tCol[k * 3 + 1] = (0.14 + w * 0.3) * fade;
-    tCol[k * 3 + 2] = (0.24 + w * 0.05) * fade;
+    const x = tPos[k * 3], z = tPos[k * 3 + 2];
+    let lift = 0;
+    for (const w of live) {
+      const age = t - w.t0, dw = Math.hypot(x - w.x, z - w.z);
+      const front = age * 2.6;
+      lift += w.amp * Math.exp(-Math.pow((dw - front) * 1.8, 2)) * Math.exp(-age * 0.35) * 0.5;
+    }
+    tPos[k * 3 + 1] = baseY[k] + lift;
+    const fade = Math.max(0, 1 - d / 13) + lift * 0.5;
+    const w = (gathered * 0.6 + unionK * 0.4) * Math.exp(-d * d * 0.07) + spread * 0.35 * Math.exp(-d * 0.12);
+    const road = roadWarm[k] * (0.9 + 0.15 * Math.sin(t * 2 + d));
+    const glowW = w + road + lift * 1.6;
+    tCol[k * 3] = (0.12 + glowW * 0.6) * fade;
+    tCol[k * 3 + 1] = (0.14 + glowW * 0.32) * fade;
+    tCol[k * 3 + 2] = (0.24 + glowW * 0.05) * fade;
   }
+  terrainGeo.attributes.position.needsUpdate = true;
   terrainGeo.attributes.color.needsUpdate = true;
 
   hearth.intensity = gathered * 5 + unionK * 4 + domeE * 6;
   hearth.position.y = 0.6 + domeE * 0.4;
-  if (bloomPass) bloomPass.strength = 0.5 + unionK * 0.15;
+  if (bloomPass) bloomPass.strength = 0.5 + unionK * 0.25 + (allAt === Infinity ? 0 : Math.exp(-Math.pow((t - allAt - 2) * 1.2, 2)) * 0.5);
   controls.autoRotate = domeE > 0.5;
   controls.autoRotateSpeed = 0.3;
-  labelRenderer.render(scene, camera);
 });
