@@ -6,6 +6,36 @@
 import * as THREE from 'three';
 import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { createStage } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 점점 높아지는 엔진과 바람, 그 위로 분홍·하늘빛 나비처럼 반짝이는 설렘의 음
+const SPARK = ['E5', 'F#5', 'G#5', 'B5', 'C#6', 'E6'].map(hz);
+const snd = useSound((A) => {
+  const engine = A.pad({ freqs: [42, 63], type: 'sawtooth', gain: 0.02, cutoff: 160, detune: 12, rev: 0.2 });
+  const wind = A.bed({ type: 'bandpass', freq: 400, Q: 0.8, gain: 0.005 });
+  const glow = A.pad({ freqs: [hz('E3'), hz('B3'), hz('G#4'), hz('D#5')], gain: 0.012, cutoff: 900, rev: 0.7 });
+  let clock = 0, next = 0;
+  return {
+    tick(dt, s) {
+      clock += dt;
+      engine.freqs([42 + s.speed * 48, 63 + s.speed * 72], 0.3);
+      engine.cutoff(160 + s.speed * 700, 0.3);
+      engine.gain(0.02 + s.speed * 0.025, 0.3);
+      wind.freq(400 + s.speed * 2600, 0.3);
+      wind.gain(0.005 + s.speed * 0.03, 0.3);
+      glow.gain(0.012 + s.ramp * 0.025, 1);
+      if (clock > next) {
+        next = clock + (0.9 - s.ramp * 0.6) * (0.6 + Math.random() * 0.8);
+        const right = Math.random() < 0.5;
+        A.tone(SPARK[(Math.random() * SPARK.length) | 0], { type: right ? 'sine' : 'triangle', gain: 0.012 + s.ramp * 0.012, decay: 1.1, pan: right ? 0.5 : -0.5, rev: 0.8 });
+      }
+    },
+    boost() {
+      A.noise({ type: 'bandpass', freq: 300, sweepTo: 5000, Q: 0.9, gain: 0.12, attack: 0.25, decay: 0.9, rev: 0.4 });
+      A.tone(hz('E3'), { type: 'triangle', gain: 0.05, attack: 0.2, decay: 1, glideTo: hz('E5'), glide: 0.7, rev: 0.5 });
+    },
+  };
+});
 
 const stage = createStage({
   cameraPos: [0, 1.7, 7.5],
@@ -154,7 +184,7 @@ function reset() {
 reset();
 
 // 클릭: 한 번 더 밟는 가속(과속), 나비도 한층 빨라짐
-stage.onClick(() => { boostAt = t; });
+stage.onClick(() => { boostAt = t; snd.emit('boost'); });
 stage.onRestart(() => {
   reset();
   camera.position.set(0, 1.7, 7.5);
@@ -172,6 +202,7 @@ stage.run((dt) => {
   const over = ramp > 0.98 ? 0.08 * Math.sin(t * 2.3) : 0; // 최고 속도에서도 들썩들썩
   const speed = ramp * (1 + over) + boost * 0.7;
   dist += speed * RUN_SPEED * dt;
+  snd.tick(dt, { ramp, speed });
 
   // 활주로: 불빛이 다가와 지나가고, 빠를수록 빛이 길게 늘어남
   const stretch = 0.08 + speed * 2.4;

@@ -4,6 +4,42 @@
 //          모두 이어지면 원자 모형처럼 핵(나) 둘레의 기울어진 타원 궤도를 생기 있게 휘돌며(양 끝에서 빨라짐),
 //          궤도면이 저마다 천천히 세차운동해 자취가 하나의 구면을 엮음.
 import * as THREE from 'three';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 저마다의 음을 가진 다섯 사람. 이어질 때마다 그 음이 화음에 더해지고, 다 이어지면 함께 도는 아르페지오
+const FRIEND_NOTES = ['C5', 'E5', 'G5', 'A5', 'D5'].map(hz);
+const snd = useSound((A) => {
+  const base = A.pad({ freqs: [hz('C3'), hz('G3')], gain: 0.02, cutoff: 600, rev: 0.6 });
+  const holds = FRIEND_NOTES.map((f) => A.pad({ freqs: [f / 2], gain: 0, cutoff: 1800, rev: 0.7, fadeIn: 0.1 }));
+  let step = 0, nextArp = 0, clock = 0, shy = 0;
+  return {
+    tick(dt, s) {
+      clock += dt;
+      base.cutoff(500 + s.n * 180 + s.together * 800, 0.6);
+      // 아직 낯설 땐 멀리서 가끔 어긋난 음
+      if (s.together === 0 && s.n < 5 && clock > shy) {
+        shy = clock + 1.4 + Math.random() * 2.2;
+        const f = FRIEND_NOTES[(Math.random() * 5) | 0] * (Math.random() < 0.5 ? 1.03 : 0.97);
+        A.tone(f, { gain: 0.008, attack: 0.2, decay: 1.2, pan: Math.random() * 1.6 - 0.8, rev: 0.9 });
+      }
+      if (s.together > 0.3 && clock > nextArp) {
+        nextArp = clock + 0.32 - s.woven * 0.08;
+        const i = step++ % 5;
+        A.tone(FRIEND_NOTES[i], { type: 'triangle', gain: 0.02 + s.woven * 0.012, decay: 0.9, pan: s.pans[i], rev: 0.6 });
+      }
+    },
+    ripple() { A.noise({ type: 'bandpass', freq: 600, sweepTo: 2400, Q: 2, gain: 0.04, attack: 0.05, decay: 0.5, rev: 0.6 }); },
+    link(i, pan) {
+      A.tone(FRIEND_NOTES[i], { gain: 0.05, decay: 2.2, pan, rev: 0.7 });
+      A.tone(FRIEND_NOTES[i] * 2, { type: 'triangle', gain: 0.012, decay: 1.4, pan, rev: 0.7 });
+      holds[i].gain(0.016, 0.8);
+    },
+    together() { [hz('C4'), hz('E4'), hz('G4'), hz('C5')].forEach((f, i) => A.tone(f, { gain: 0.03, attack: 0.1, decay: 2.5, when: i * 0.07, rev: 0.8 })); },
+    reset() { holds.forEach((h) => h.gain(0, 0.3)); step = 0; },
+  };
+});
+const linkedSound = new Set();
+const pans = [0, 0, 0, 0, 0];
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -198,12 +234,15 @@ function connectNext() {
   waiting[0].connectedAt = t + 0.35; // 인사의 물결이 닿을 즈음
   cue?.classList.add('gone');
   rippleAt = t;
+  snd.emit('ripple');
   nextAuto = t + AUTO_GAP;
   if (waiting.length === 1) allAt = t + 0.35;
 }
 stage.onClick(() => { if (t - rippleAt > 0.4) connectNext(); });
 stage.onRestart(() => {
   reset();
+  linkedSound.clear();
+  snd.emit('reset');
   camera.position.set(0.3, 0.9, 7.8);
   controls.target.set(0, 0, 0);
 });
@@ -238,8 +277,10 @@ stage.run((dt) => {
   nucleus.rotation.x += dt * 0.3 * (0.5 + together);
   nucleons.forEach((p, k) => p.m.position.copy(p.base).multiplyScalar(1 + Math.sin(t * 3.2 + k * 2.1) * 0.06 + beat * 0.12));
 
+  snd.tick(dt, { n, together, woven, pans });
   if (together > 0 && !togetherStarted) {
     togetherStarted = true;
+    snd.emit('together');
     friends.forEach((f) => {
       f.u.copy(f.u0).applyAxisAngle(f.axis, t * f.prec); f.v.copy(f.v0).applyAxisAngle(f.axis, t * f.prec);
       f.theta = Math.atan2(f.pos.dot(f.v) / f.b, f.pos.dot(f.u) / f.a);
@@ -249,6 +290,9 @@ stage.run((dt) => {
 
   friends.forEach((f) => {
     const linked = t >= f.connectedAt;
+    const fi = friends.indexOf(f);
+    pans[fi] = THREE.MathUtils.clamp(f.pos.x / 3, -0.9, 0.9);
+    if (linked && !linkedSound.has(f)) { linkedSound.add(f); snd.emit('link', fi, pans[fi]); }
     const since = t - f.connectedAt;
 
     // 1) 처음 본 사이: 다가섰다 머뭇거리며 물러남 (저마다의 몸짓)

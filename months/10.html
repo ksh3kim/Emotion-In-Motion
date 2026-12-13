@@ -6,6 +6,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Nanum+Pen+Script&display=swap" rel="stylesheet">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<meta name="description" content="여덟 달의 마음을 움직이는 3D 아트워크로 담은 감정 달력">
+<meta property="og:type" content="website">
+<meta property="og:title" content="10월 · 초면에서 구면으로 — EMOTION IN MOTION">
+<meta property="og:description" content="여덟 달의 마음을 움직이는 3D 아트워크로 담은 감정 달력">
+<meta property="og:image" content="../og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#05050a">
 <title>10월 · 초면에서 구면으로 — EMOTION IN MOTION</title>
 <link rel="stylesheet" href="../css/style.css">
 <script type="importmap">
@@ -15,15 +25,17 @@
 } }
 </script>
 </head>
-<body class="month-page" style="--accent: #43d9c4">
+<body class="month-page" style="--accent: #43d9c4; --wc: #43d9c4">
+<div class="warp" aria-hidden="true"><i></i></div>
 <canvas id="c" aria-label="10월 감정 '초면에서 구면으로'을 표현한 움직이는 3D 아트워크"></canvas>
 
+<div class="ui">
 <nav class="topbar">
-  <a href="../index.html">← 메인으로</a>
+  <a href="../index.html" data-color="#3a2f5c">← 메인으로</a>
   <div class="pager">
     <button type="button" data-toggle-text aria-pressed="false">글 숨기기</button>
-    <a href="09.html">‹ 9월</a>
-    <a href="11.html">11월 ›</a>
+    <a href="09.html" data-color="#ff5a5a">‹ 9월</a>
+    <a href="11.html" data-color="#ff9a5c">11월 ›</a>
   </div>
 </nav>
 
@@ -35,10 +47,11 @@
     대학에서<br>
     새로운 친구들을 만들었다.
   </p>
-  <ul class="howto"><li>화면 클릭</li><li>마우스를 움직여 보세요</li><li>드래그: 시점 돌리기 · 휠: 확대/축소</li><li><kbd>R</kbd> 키: 처음부터 다시 보기</li></ul>
+  <ul class="howto"><li>화면 클릭: 한 명씩 가까워지기</li><li>마우스를 가까이: 내 쪽으로 이끌기</li><li>드래그: 시점 돌리기 · 휠: 확대/축소</li><li><kbd>R</kbd> 키: 처음부터 다시 보기</li></ul>
 </section>
 
-<p class="cue" aria-hidden="true">화면을 눌러 보세요</p>
+<p class="cue" aria-hidden="true">화면을 눌러 한 명씩 가까워져 보세요</p>
+</div>
 
 <script type="module" src="../js/months/10.js"></script>
 </body>

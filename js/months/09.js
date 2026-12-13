@@ -4,6 +4,33 @@
 //          안도에 이르면 진폭이 잦아들고 색이 붉은빛에서 푸른빛으로 보간됨. 법선은 셰이더에서 다시 계산.
 import * as THREE from 'three';
 import { createStage, addStarfield } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 낮게 불안하게 일렁이는 울림, 불규칙하게 찌르는 소리, 안도의 긴 숨과 풀리는 화음
+const snd = useSound((A) => {
+  const uneasy = A.pad({ freqs: [hz('C2'), hz('F#2'), hz('C3'), hz('Db3')], type: 'triangle', gain: 0, cutoff: 300, detune: 10, rev: 0.5, fadeIn: 1 });
+  const calmPad = A.pad({ freqs: [hz('C3'), hz('G3'), hz('E4'), hz('B4')], gain: 0, cutoff: 900, rev: 0.8, fadeIn: 1 });
+  const press = A.pad({ freqs: [hz('C#2')], type: 'sawtooth', gain: 0, cutoff: 200, rev: 0.3, fadeIn: 0.3 });
+  return {
+    tick(dt, s) {
+      const k = s.anx * (1 - s.calm);
+      uneasy.gain(0.005 + k * 0.05, 0.3);
+      uneasy.cutoff(260 + k * 500 + s.pain * 900, 0.08);
+      calmPad.gain(s.calm * 0.04, 1.2);
+      press.gain(s.touch * (1 - s.calm) * 0.03, 0.15);
+    },
+    pain(k) {
+      A.tone(hz('Bb2'), { type: 'sawtooth', gain: 0.05 * k, attack: 0.004, decay: 0.5, glideTo: hz('E2'), cutoff: 900, pan: 0.4, rev: 0.4 });
+      A.tone(hz('B5'), { gain: 0.012 * k, attack: 0.002, decay: 0.35, pan: 0.4, rev: 0.4 });
+      A.tone(hz('C6'), { gain: 0.012 * k, attack: 0.002, decay: 0.35, pan: 0.4, rev: 0.4 });
+      A.noise({ type: 'lowpass', freq: 700, gain: 0.08 * k, attack: 0.003, decay: 0.25, pan: 0.4, rev: 0.2 });
+    },
+    relief() {
+      A.noise({ type: 'lowpass', freq: 2200, sweepTo: 260, Q: 0.6, gain: 0.09, attack: 0.5, decay: 2.8, rev: 0.6 });
+      [hz('C4'), hz('E4'), hz('G4'), hz('C5')].forEach((f, i) => A.tone(f, { gain: 0.025, attack: 0.3, decay: 3, when: 0.6 + i * 0.15, pan: (i - 1.5) * 0.3, rev: 0.8 }));
+    },
+  };
+});
 
 const stage = createStage({
   cameraPos: [0.2, 0.25, 4.6],
@@ -196,6 +223,7 @@ reset();
 function relieve() {
   if (reliefAt !== Infinity || !firstDone || t < FIRST_PAIN + 2) return;
   reliefAt = t;
+  snd.emit('relief');
 }
 stage.onClick(relieve);
 stage.onRestart(() => {
@@ -216,7 +244,7 @@ const smooth = (x) => x * x * (3 - 2 * x);
 
 stage.run((dt) => {
   t += dt;
-  if (t >= AUTO_RELIEF && reliefAt === Infinity) reliefAt = t;
+  if (t >= AUTO_RELIEF && reliefAt === Infinity) { reliefAt = t; snd.emit('relief'); }
   const calm = reliefAt === Infinity ? 0 : smooth(Math.min((t - reliefAt) / RELIEF_TIME, 1));
 
   // 통증: 처음은 크게, 그 뒤로는 불규칙한 간격과 세기로
@@ -225,6 +253,7 @@ stage.run((dt) => {
     pain = Math.max(pain, strength);
     firstDone = true;
     nextPain = t + 1.1 + Math.random() * 2.6;
+    snd.emit('pain', Math.min(strength, 1.1));
     for (let i = 0; i < P; i++) pPush[i] += strength * Math.max(0, pDir[i].dot(PAIN_DIR)) * 0.9;
   }
   pain *= Math.exp(-dt * 1.6);
@@ -239,6 +268,7 @@ stage.run((dt) => {
   let touching = 0;
   if (stage.pointerOnPlane(tmp) !== null && ray.ray.intersectSphere(hitSphere, hit)) { uniforms.uTouchDir.value.copy(hit).normalize(); touching = 1; }
   touch += (touching - touch) * (1 - Math.exp(-6 * dt));
+  snd.tick(dt, { anx, calm, pain, touch });
 
   uniforms.uTime.value = t;
   uniforms.uAnx.value = anx;

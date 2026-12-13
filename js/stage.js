@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { arrive, bindLinks } from './transition.js';
 
 export function createStage({
   cameraPos = [0, 0, 5],
@@ -102,16 +103,7 @@ export function createStage({
       toggle.setAttribute('aria-pressed', String(hidden));
     });
   }
-  document.querySelectorAll('a[href]').forEach((a) => {
-    a.addEventListener('click', (e) => {
-      if (e.metaKey || e.ctrlKey) return;
-      e.preventDefault();
-      document.body.classList.add('leaving');
-      setTimeout(() => { location.href = a.href; }, 350);
-    });
-  });
-  window.addEventListener('pageshow', () => document.body.classList.remove('leaving'));
-  requestAnimationFrame(() => document.body.classList.add('ready'));
+  bindLinks();
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -120,6 +112,7 @@ export function createStage({
   timer.connect(document);
   // 주소 뒤에 ?at=7 을 붙이면 7초 뒤 장면부터 볼 수 있음 (확인용)
   const skipTo = Number(new URLSearchParams(location.search).get('at')) || 0;
+  let shown = false;
   function run(update) {
     for (let s = 0; s < skipTo; s += 1 / 30) { update(1 / 30, s); controls.update(1 / 30); }
     renderer.setAnimationLoop((time) => {
@@ -129,6 +122,7 @@ export function createStage({
       controls.update(dt);
       if (composer) composer.render();
       else renderer.render(scene, camera);
+      if (!shown) { shown = true; arrive(); } // 첫 장면이 그려지면 덮개를 걷음
     });
   }
 

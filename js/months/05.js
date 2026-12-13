@@ -4,6 +4,26 @@
 //          박동마다 퍼지는 충격이 이웃 스프링을 타고 물결로 번짐. 막을 뚫고 올라선 뒤 그 온기가 주변으로 스며듦.
 import * as THREE from 'three';
 import { createStage, addStarfield } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 두근거리는 심장 소리와 한 칸씩 올라가는 음, 올라선 뒤에는 따뜻한 화음이 번짐
+const STEPS = ['F3', 'G3', 'A3', 'Bb3', 'C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'C5', 'F5'].map(hz);
+const snd = useSound((A) => {
+  const warm = A.pad({ freqs: [hz('F2'), hz('C3'), hz('A3'), hz('G4')], gain: 0.015, cutoff: 500, rev: 0.7 });
+  return {
+    tick(dt, s) { warm.gain(0.015 + s.warmth * 0.045, 0.8); warm.cutoff(450 + s.warmth * 1400, 0.8); },
+    beat(n, top) {
+      A.tone(64, { gain: 0.3, attack: 0.004, decay: 0.28, glideTo: 44 });
+      A.tone(56, { gain: 0.18, attack: 0.004, decay: 0.24, glideTo: 40, when: 0.15 });
+      const f = STEPS[Math.min(n - 1, STEPS.length - 1)];
+      A.tone(f * 2, { type: 'triangle', gain: top ? 0.015 : 0.03, decay: 1.4, when: 0.02, rev: 0.6 });
+    },
+    rise() {
+      [hz('F4'), hz('A4'), hz('C5'), hz('E5'), hz('G5')].forEach((f, i) => A.tone(f, { gain: 0.035, attack: 0.08, decay: 2.6, when: i * 0.09, pan: (i - 2) * 0.25, rev: 0.8 }));
+      A.noise({ type: 'highpass', freq: 3500, gain: 0.03, attack: 0.6, decay: 1.8, rev: 0.8 });
+    },
+  };
+});
 
 const BLOOM_BASE = 0.45;
 const stage = createStage({
@@ -120,6 +140,7 @@ const tmp = new THREE.Vector3();
 function beat() {
   beats++;
   beatAt = t;
+  snd.emit('beat', beats, surfacedAt !== Infinity);
   // 막을 타고 번지는 충격
   for (let i = 0; i < N; i++) {
     tmp.copy(pos[i]).sub(heroPos);
@@ -166,8 +187,9 @@ stage.run((dt) => {
   const progress = Math.min(beats / BEATS_TO_RISE, 1);
   const targetY = progress < 1 ? THREE.MathUtils.lerp(-0.55, 0.32, progress) : 1.15 + Math.sin(t * 0.8) * 0.05;
   heroPos.y += (targetY - heroPos.y) * (1 - Math.exp(-(progress < 1 ? 3 : 0.9) * dt));
-  if (progress >= 1 && surfacedAt === Infinity) surfacedAt = t;
+  if (progress >= 1 && surfacedAt === Infinity) { surfacedAt = t; snd.emit('rise'); }
   warmth += ((surfaced ? 1 : progress * 0.45) - warmth) * (1 - Math.exp(-0.8 * dt));
+  snd.tick(dt, { warmth });
 
   // 스프링 망
   for (let i = 0; i < N; i++) {

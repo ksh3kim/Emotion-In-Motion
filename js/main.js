@@ -10,6 +10,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { MONTHS } from './data.js';
 import { addStarfield } from './stage.js';
 import { buildPlanet } from './planets.js';
+import { arrive, leave } from './transition.js';
+import { useSound, hz } from './sound.js';
 
 const ORBIT_R = 7;
 const ORBIT_SPEED = 0.045; // 공전 속도(라디안/초)
@@ -38,7 +40,7 @@ const labelRenderer = new CSS2DRenderer();
 labelRenderer.domElement.style.position = 'fixed';
 labelRenderer.domElement.style.inset = '0';
 labelRenderer.domElement.style.pointerEvents = 'none';
-document.body.appendChild(labelRenderer.domElement);
+(document.querySelector('.ui') || document.body).appendChild(labelRenderer.domElement);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -156,9 +158,19 @@ window.addEventListener('pointermove', (e) => {
   pointer.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
 });
 
+// 고른 행성으로 카메라가 날아가 빨려 들어감
+let flight = null;
+const tmpV = new THREE.Vector3();
 function goTo(key) {
-  document.body.classList.add('leaving');
-  setTimeout(() => { location.href = `months/${key}.html`; }, 350);
+  if (flight) return;
+  const p = planets.find((q) => q.d.key === key);
+  const target = p.holder.getWorldPosition(new THREE.Vector3());
+  const from = camera.position.clone();
+  const to = target.clone().add(tmpV.copy(from).sub(target).normalize().multiplyScalar(1.7));
+  flight = { t: 0, from, to, target, look0: controls.target.clone(), p };
+  controls.enabled = false;
+  snd.emit('enter', p);
+  setTimeout(() => leave(`months/${key}.html`, { color: p.d.color }), reduced ? 0 : 420);
 }
 
 let downX = 0, downY = 0;
@@ -196,22 +208,57 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-window.addEventListener('pageshow', () => document.body.classList.remove('leaving'));
-requestAnimationFrame(() => document.body.classList.add('ready'));
+// 뒤로 가기로 돌아오면 날아가던 카메라를 제자리로
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted || !flight) return;
+  camera.position.copy(flight.from);
+  controls.target.copy(flight.look0);
+  controls.enabled = true;
+  flight = null;
+});
+
+// ---------- 소리: 우주의 잔잔한 울림, 행성을 가리키면 그 달의 음, 들어갈 때 빨려 드는 소리 ----------
+const NOTES = { '03': 'A4', '04': 'B4', '05': 'C#5', '06': 'E5', '09': 'F#5', '10': 'A5', '11': 'B5', '12': 'C#6' };
+const snd = useSound((A) => {
+  const pad = A.pad({ freqs: [hz('A2'), hz('E3'), hz('B3'), hz('C#4')], gain: 0.035, cutoff: 650, detune: 7, rev: 0.7 });
+  return {
+    tick(dt, s) { pad.cutoff(560 + Math.sin(s.t * 0.13) * 160 + (s.focus ? 260 : 0), 0.8); },
+    hover(p, x) {
+      if (!A.every('hover', 0.12)) return;
+      const f = hz(NOTES[p.d.key]);
+      A.tone(f, { gain: 0.05, decay: 1.8, pan: x * 0.6, rev: 0.6 });
+      A.tone(f * 2, { type: 'triangle', gain: 0.012, decay: 1.1, pan: x * 0.6, rev: 0.6 });
+    },
+    enter(p) {
+      const f = hz(NOTES[p.d.key]);
+      A.noise({ type: 'bandpass', freq: 300, sweepTo: 3200, Q: 0.8, gain: 0.11, attack: 0.5, decay: 0.7, rev: 0.5 });
+      A.tone(f / 2, { type: 'triangle', gain: 0.06, attack: 0.3, decay: 0.9, glideTo: f * 2, glide: 1.1, rev: 0.6 });
+      pad.gain(0, 0.3);
+    },
+  };
+});
+let lastFocus = null;
 
 // ---------- 반복 ----------
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const timer = new THREE.Timer();
 timer.connect(document);
 
+let shown = false;
 renderer.setAnimationLoop((time) => {
   timer.update(time);
   const dt = Math.min(timer.getDelta(), 1 / 30);
   const t = timer.getElapsed();
 
-  hovered = pick();
-  const focusKey = hovered ? hovered.d.key : linkHover;
+  hovered = flight ? null : pick();
+  const focusKey = flight ? flight.p.d.key : hovered ? hovered.d.key : linkHover;
   canvas.style.cursor = hovered ? 'pointer' : 'grab';
+  if (focusKey !== lastFocus && focusKey && !flight) {
+    const p = planets.find((q) => q.d.key === focusKey);
+    snd.emit('hover', p, tmpV.copy(p.holder.getWorldPosition(tmpV)).project(camera).x);
+  }
+  lastFocus = focusKey;
+  snd.tick(dt, { t, focus: !!focusKey });
 
   // 무언가를 가리키는 동안에는 공전을 멈춰 누르기 쉽게
   if (!focusKey && !reduced) orbit.rotation.y += ORBIT_SPEED * dt;
@@ -228,7 +275,15 @@ renderer.setAnimationLoop((time) => {
   });
 
   core.scale.setScalar(1 + Math.sin(t * 1.2) * 0.03); // 마음의 맥박
-  controls.update(dt);
+  if (flight) {
+    flight.t += dt;
+    const k = Math.min(flight.t / 1.15, 1);
+    const ease = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    camera.position.lerpVectors(flight.from, flight.to, ease);
+    controls.target.lerpVectors(flight.look0, flight.target, 1 - Math.pow(1 - Math.min(flight.t / 0.55, 1), 3));
+    camera.lookAt(controls.target);
+  } else controls.update(dt);
   composer.render();
   labelRenderer.render(scene, camera);
+  if (!shown) { shown = true; arrive(); }
 });

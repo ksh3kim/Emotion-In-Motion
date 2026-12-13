@@ -3,6 +3,44 @@
 //          → 클릭하면 응축(charge) 후 폭발, 조각들이 연쇄적으로 터지며 불꽃 입자를 뿌림(마음의 폭죽)
 import * as THREE from 'three';
 import { createStage, addStarfield } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 상자 안에서 부딪히는 작은 소리들(긴장), 응축되는 소리, 터지는 순간과 이어지는 작은 폭죽들
+const SCALE = ['D5', 'E5', 'F#5', 'A5', 'B5', 'D6'].map(hz);
+const pick = () => SCALE[(Math.random() * SCALE.length) | 0];
+const snd = useSound((A) => {
+  const pad = A.pad({ freqs: [hz('D3'), hz('A3'), hz('E4'), hz('A4')], gain: 0.03, cutoff: 700, rev: 0.6 });
+  const hum = A.bed({ type: 'bandpass', freq: 600, Q: 3, gain: 0 });
+  return {
+    tick(dt, s) {
+      pad.cutoff(600 + s.energy * 1800, 0.5);
+      hum.gain(s.confined ? 0.004 + s.tension * 0.012 : 0, 0.4);
+      hum.freq(500 + s.tension * 900, 0.4);
+    },
+    knock(n) {
+      if (!A.every('knock', 0.06)) return;
+      A.tone(pick(), { type: 'triangle', gain: 0.01 + Math.min(n, 8) * 0.003, decay: 0.16, pan: Math.random() * 1.2 - 0.6, rev: 0.2 });
+    },
+    charge() {
+      A.noise({ type: 'bandpass', freq: 300, sweepTo: 4200, Q: 2, gain: 0.08, attack: 0.42, decay: 0.08, rev: 0.3 });
+      A.tone(hz('D3'), { type: 'sawtooth', gain: 0.03, attack: 0.42, decay: 0.12, glideTo: hz('D5'), glide: 0.45, cutoff: 1800 });
+    },
+    burst() {
+      A.noise({ type: 'lowpass', freq: 3200, sweepTo: 180, Q: 0.5, gain: 0.3, attack: 0.004, decay: 1.5, rev: 0.6 });
+      A.tone(60, { gain: 0.35, attack: 0.004, decay: 0.9, glideTo: 32 });
+      SCALE.forEach((f, i) => A.tone(f, { type: 'triangle', gain: 0.04, decay: 1.3, when: 0.05 + i * 0.06, pan: (i / 5 - 0.5) * 1.2, rev: 0.7 }));
+      pad.freqs([hz('D3'), hz('F#4'), hz('A4'), hz('E5')], 1.2);
+      pad.gain(0.045, 1);
+    },
+    pop(x) {
+      if (!A.every('pop', 0.05)) return;
+      A.tone(pick() * 2, { gain: 0.025, decay: 0.4, pan: x, rev: 0.6 });
+      A.noise({ type: 'highpass', freq: 5000, gain: 0.025, attack: 0.002, decay: 0.1, pan: x, rev: 0.4 });
+    },
+    reset() { pad.freqs([hz('D3'), hz('A3'), hz('E4'), hz('A4')], 0.5); pad.gain(0.03, 0.5); },
+  };
+});
+let hits = 0;
 
 const BLOOM_BASE = 0.8;
 const stage = createStage({
@@ -190,11 +228,12 @@ reset();
 
 // 화면 클릭 = 상자가 터짐
 stage.onClick(() => {
-  if (clickedAt === Infinity) { clickedAt = t; cue?.classList.add('gone'); }
+  if (clickedAt === Infinity) { clickedAt = t; cue?.classList.add('gone'); snd.emit('charge'); }
 });
 // R 키 = 처음부터 다시
 stage.onRestart(() => {
   reset();
+  snd.emit('reset');
   camera.position.set(0.8, 0.8, 4.3);
   controls.target.set(0, 0, 0);
 });
@@ -214,6 +253,7 @@ function collide() {
       const nx = dx / d, ny = dy / d, nz = dz / d;
       const rel = (vel[jx] - vel[ix]) * nx + (vel[jx + 1] - vel[ix + 1]) * ny + (vel[jx + 2] - vel[ix + 2]) * nz;
       if (rel < 0) {
+        if (rel < -0.6) hits++;
         vel[ix] += rel * nx; vel[ix + 1] += rel * ny; vel[ix + 2] += rel * nz;
         vel[jx] -= rel * nx; vel[jx + 1] -= rel * ny; vel[jx + 2] -= rel * nz;
       }
@@ -227,6 +267,7 @@ function collide() {
 // 한 번에 터지는 순간
 function burst() {
   burstAt = t;
+  snd.emit('burst');
   dollyUntil = t + 3.5;
   for (let i = 0; i < N; i++) {
     const ix = i * 3;
@@ -247,6 +288,7 @@ function burst() {
 // 조각 하나가 다시 불꽃으로 터짐
 function pop(i) {
   const ix = i * 3;
+  snd.emit('pop', THREE.MathUtils.clamp(pos[ix] / 3, -1, 1));
   emitSparks(pos[ix], pos[ix + 1], pos[ix + 2], 34, 3.2, vel[ix] * 0.25, vel[ix + 1] * 0.25, vel[ix + 2] * 0.25);
   alive[i] = 0;
   popAt[i] = Infinity;
@@ -266,6 +308,8 @@ stage.run((dt) => {
   const exploded = !confined;
   const tension = Math.min(t / T_BUILD, 1);
   const chargeK = charging ? (t - clickedAt) / T_CHARGE : 0;
+  if (hits) { snd.emit('knock', hits); hits = 0; }
+  snd.tick(dt, { confined, tension, energy: exploded ? 1 : 0.15 + tension * 0.25 });
 
   const hasMouse = stage.pointerOnPlane(mouse) !== null;
   const lim = (B - R) * (1 - 0.25 * chargeK);

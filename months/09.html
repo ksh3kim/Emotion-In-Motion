@@ -6,6 +6,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Nanum+Pen+Script&display=swap" rel="stylesheet">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<meta name="description" content="여덟 달의 마음을 움직이는 3D 아트워크로 담은 감정 달력">
+<meta property="og:type" content="website">
+<meta property="og:title" content="9월 · 배 속의 오보 — EMOTION IN MOTION">
+<meta property="og:description" content="여덟 달의 마음을 움직이는 3D 아트워크로 담은 감정 달력">
+<meta property="og:image" content="../og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#05050a">
 <title>9월 · 배 속의 오보 — EMOTION IN MOTION</title>
 <link rel="stylesheet" href="../css/style.css">
 <script type="importmap">
@@ -15,15 +25,17 @@
 } }
 </script>
 </head>
-<body class="month-page" style="--accent: #ff5a5a">
+<body class="month-page" style="--accent: #ff5a5a; --wc: #ff5a5a">
+<div class="warp" aria-hidden="true"><i></i></div>
 <canvas id="c" aria-label="9월 감정 '배 속의 오보'을 표현한 움직이는 3D 아트워크"></canvas>
 
+<div class="ui">
 <nav class="topbar">
-  <a href="../index.html">← 메인으로</a>
+  <a href="../index.html" data-color="#3a2f5c">← 메인으로</a>
   <div class="pager">
     <button type="button" data-toggle-text aria-pressed="false">글 숨기기</button>
-    <a href="06.html">‹ 6월</a>
-    <a href="10.html">10월 ›</a>
+    <a href="06.html" data-color="#9d8cff">‹ 6월</a>
+    <a href="10.html" data-color="#43d9c4">10월 ›</a>
   </div>
 </nav>
 
@@ -37,8 +49,9 @@
     충수염 의심을 하게 됐지만,<br>
     다행히 아니었다.
   </p>
-  <ul class="howto"><li>화면 클릭</li><li>마우스를 올려 보세요</li><li>드래그: 시점 돌리기 · 휠: 확대/축소</li><li><kbd>R</kbd> 키: 처음부터 다시 보기</li></ul>
+  <ul class="howto"><li>아플 때 화면 클릭: 한숨 돌리기</li><li>마우스를 올리기: 꾹 눌러 보기</li><li>드래그: 시점 돌리기 · 휠: 확대/축소</li><li><kbd>R</kbd> 키: 처음부터 다시 보기</li></ul>
 </section>
+</div>
 
 <script type="module" src="../js/months/09.js"></script>
 </body>

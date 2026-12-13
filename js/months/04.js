@@ -3,6 +3,27 @@
 //          작은 구체는 정점 셰이더(onBeforeCompile)에서 눌림·옆으로 퍼짐·윗면 납작해짐·떨림으로 변형됨
 import * as THREE from 'three';
 import { createStage, addStarfield } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 무게가 쌓일수록 낮게 깔리는 울림이 짙어지고, 떨어지는 바람 소리와 둔탁한 착지음
+const snd = useSound((A) => {
+  const drone = A.pad({ freqs: [hz('A1'), hz('E2'), hz('Bb2')], type: 'triangle', gain: 0.03, cutoff: 260, rev: 0.4 });
+  const nerve = A.pad({ freqs: [hz('E5'), hz('F5')], gain: 0, cutoff: 3000, rev: 0.5, fadeIn: 0.5 });
+  return {
+    tick(dt, s) {
+      drone.gain(0.03 + s.weight * 0.012, 0.6);
+      drone.cutoff(240 + s.weight * 60, 0.6);
+      nerve.gain(s.fear * 0.012, 0.15);
+    },
+    drop() { A.noise({ type: 'bandpass', freq: 2400, sweepTo: 250, Q: 1.2, gain: 0.05, attack: 0.25, decay: 0.7, rev: 0.4 }); },
+    land(k) {
+      const g = Math.min(0.12 + k * 0.05, 0.4);
+      A.tone(58, { gain: g, attack: 0.003, decay: 0.7, glideTo: 34 });
+      A.noise({ type: 'lowpass', freq: 900, sweepTo: 120, gain: g * 0.6, attack: 0.002, decay: 0.5, rev: 0.25 });
+      A.tone(hz('Bb1'), { type: 'sawtooth', gain: 0.02, attack: 0.05, decay: 1.2, glideTo: hz('A1'), cutoff: 400, rev: 0.4 });
+    },
+  };
+});
 
 const stage = createStage({
   cameraPos: [3.6, 0.8, 7.6],
@@ -116,6 +137,7 @@ let shake = 0;
 
 function makeBlock() {
   const i = blocks.length;
+  snd.emit('drop');
   const w = 1.6 + Math.random() * 1.4 + i * 0.12;
   const d = 1.4 + Math.random() * 1.3 + i * 0.12;
   const h = 0.35 + Math.random() * 0.45 + i * 0.03;
@@ -205,6 +227,7 @@ stage.run((dt) => {
   const hasMouse = stage.pointerOnPlane(mouse) !== null;
   const near = hasMouse ? THREE.MathUtils.clamp(1 - mouse.distanceTo(center) / 1.6, 0, 1) : 0;
   fear += (near - fear) * (1 - Math.exp(-6 * dt));
+  snd.tick(dt, { weight, fear });
 
   const target = Math.max(0.45, 1 - weight * 0.03) - fear * 0.06;
   squashV += (target - squash) * 90 * dt - squashV * 9 * dt - impactKick;
@@ -237,6 +260,7 @@ stage.run((dt) => {
         b.landed = true;
         b.vy = 0;
         impactKick = hit * 0.55 * (b.w * b.d * b.h) / 1.5;
+        snd.emit('land', impactKick);
         shake = Math.min(shake + hit * 0.006, 0.12);
         puff(stackTop, b.w, b.d);
         stackTop += b.h;

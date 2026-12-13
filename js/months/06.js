@@ -7,6 +7,37 @@
 import * as THREE from 'three';
 import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { createStage, addStarfield } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 다섯 갈래가 서로 어긋난 음으로 부딪치고 마찰이 지글거리다가, 틈이 열린 뒤 늦게서야 한 화음으로 맞춰짐
+const CLASH = ['C4', 'C#4', 'D4', 'Eb4', 'E4'].map(hz);
+const TUNED = ['Eb3', 'Bb3', 'D4', 'G4', 'F4'].map(hz);
+const snd = useSound((A) => {
+  const voices = A.pad({ freqs: CLASH, type: 'triangle', gain: 0.02, cutoff: 600, detune: 14, rev: 0.5 });
+  const rub = A.bed({ type: 'bandpass', freq: 2600, Q: 1.5, gain: 0 });
+  let tuned = false;
+  return {
+    tick(dt, s) {
+      voices.cutoff(500 + s.build * 1300 + s.harmony * 600, 0.4);
+      voices.gain(0.03 + s.build * 0.03 - s.relief * 0.012 + s.harmony * 0.03, 0.6);
+      voices.detune(14 * (1 - s.harmony) + 2, 0.5);
+      rub.gain(Math.min(s.heat * 0.7, 0.07), 0.15);
+      rub.freq(1800 + s.heat * 6000, 0.15);
+      if (s.heat > 0.02 && Math.random() < s.heat * 3 * dt * 60 && A.every('crack', 0.03)) {
+        A.noise({ type: 'highpass', freq: 4000 + Math.random() * 3000, gain: 0.015 + s.heat * 0.1, attack: 0.001, decay: 0.05, pan: Math.random() * 1.6 - 0.8, rev: 0.1 });
+      }
+      if (!tuned && s.harmony > 0.02) { tuned = true; voices.freqs(TUNED, 3); }
+      if (tuned && s.harmony > 0.97 && !settled) { settled = true; TUNED.forEach((f, i) => A.tone(f * 2, { gain: 0.02, attack: 0.05, decay: 2.5, when: i * 0.12, pan: (i - 2) * 0.3, rev: 0.8 })); }
+    },
+    open() {
+      A.noise({ type: 'bandpass', freq: 5000, sweepTo: 180, Q: 0.7, gain: 0.16, attack: 0.01, decay: 1.6, rev: 0.6 });
+      A.tone(110, { gain: 0.12, attack: 0.01, decay: 1.2, glideTo: 55 });
+    },
+    reset() { tuned = settled = false; voices.freqs(CLASH, 0.3); },
+  };
+});
+let settled = false;
+let heatSum = 0, heatN = 0;
 
 const BLOOM_BASE = 0.4;
 const stage = createStage({
@@ -109,6 +140,7 @@ reset();
 function open(dirVec) {
   if (openAt !== Infinity) return;
   openAt = t;
+  snd.emit('open');
   dollyUntil = t + 4;
   openDir.copy(dirVec).normalize();
   // 저마다 조금씩 다른 각도로 빠져나감
@@ -135,6 +167,7 @@ stage.onClick(() => {
 });
 stage.onRestart(() => {
   reset();
+  snd.emit('reset');
   camera.position.set(0.4, 0.5, 6.6);
   controls.target.set(0, 0, 0);
 });
@@ -248,11 +281,14 @@ stage.run((dt) => {
 
     // 색: 제 빛깔 → 마찰이 클수록 붉게, 아주 크면 하얗게
     const h = heat[i];
+    if (!gone[i]) { heatSum += h; heatN++; }
     c.copy(COLORS[g]).multiplyScalar(gone[i] ? 0 : 0.5 + 0.2 * relief + 0.35 * harmony);
     if (h > 0.1) c.lerp(RED, Math.min((h - 0.1) * 2, 1) * 0.6);
     if (h > 0.5) c.lerp(HOT, Math.min((h - 0.5) * 2, 1) * 0.4);
     col[ix] = c.r; col[ix + 1] = c.g; col[ix + 2] = c.b;
   }
+  snd.tick(dt, { build, relief, harmony, heat: heatN ? heatSum / heatN : 0 });
+  heatSum = heatN = 0;
   geo.attributes.position.needsUpdate = true;
   geo.attributes.color.needsUpdate = true;
 

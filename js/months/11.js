@@ -5,6 +5,46 @@
 //          모두 모이면 원들이 하나의 큰 원(합집합)으로 합쳐지고, 식구들은 황금각 나선 자리에 앉았다가 둥근 지붕으로 올라앉음.
 import * as THREE from 'three';
 import { createStage, addStarfield } from '../stage.js';
+import { useSound, hz } from '../sound.js';
+
+// 소리: 밤의 낮은 울림 위로 집집마다의 출발 종소리, 도착할 때의 따뜻한 울림, 모두 모이면 크게 번지는 화음과 등불의 반짝임
+const HOUSE = ['Bb4', 'C5', 'D5', 'F5', 'G5', 'Bb5', 'C6'].map(hz);
+const snd = useSound((A) => {
+  const night = A.pad({ freqs: [hz('Bb1'), hz('F2'), hz('D3'), hz('C4')], gain: 0.025, cutoff: 380, rev: 0.6 });
+  const glow = A.pad({ freqs: [hz('Bb2'), hz('F3'), hz('D4'), hz('C5'), hz('F5')], gain: 0, cutoff: 1400, rev: 0.8, fadeIn: 2 });
+  let clock = 0, twinkle = 0;
+  return {
+    tick(dt, s) {
+      clock += dt;
+      night.cutoff(360 + s.arrived * 70 + s.union * 500, 0.8);
+      glow.gain(s.union * 0.035 + s.dome * 0.01, 1);
+      if (s.dome > 0.3 && clock > twinkle) {
+        twinkle = clock + 0.5 + Math.random() * 1.4;
+        A.tone(HOUSE[(Math.random() * HOUSE.length) | 0] * 2, { gain: 0.008, decay: 1.6, pan: Math.random() * 1.6 - 0.8, rev: 0.9 });
+      }
+    },
+    depart(i, pan) {
+      A.tone(HOUSE[i % HOUSE.length], { gain: 0.04, decay: 2.4, pan, rev: 0.7 });
+      A.tone(HOUSE[i % HOUSE.length] * 1.5, { type: 'triangle', gain: 0.01, decay: 1.6, when: 0.08, pan, rev: 0.7 });
+      A.noise({ type: 'bandpass', freq: 500, sweepTo: 2600, Q: 2, gain: 0.025, attack: 0.4, decay: 0.9, pan, rev: 0.6 });
+    },
+    arrive(i, pan) {
+      A.tone(HOUSE[i % HOUSE.length] / 2, { gain: 0.04, attack: 0.02, decay: 1.8, pan, rev: 0.6 });
+      A.tone(70, { gain: 0.06, attack: 0.02, decay: 0.8, glideTo: 50 });
+    },
+    wave(pan) {
+      A.tone(88, { gain: 0.08, attack: 0.01, decay: 0.9, glideTo: 55, pan });
+      A.noise({ type: 'lowpass', freq: 500, sweepTo: 120, gain: 0.04, attack: 0.01, decay: 0.8, pan, rev: 0.5 });
+    },
+    climax() {
+      A.tone(52, { gain: 0.22, attack: 0.02, decay: 2.2, glideTo: 40 });
+      [hz('Bb2'), hz('F3'), hz('D4'), hz('F4'), hz('C5'), hz('D5'), hz('F5'), hz('Bb5')].forEach((f, i) => A.tone(f, { gain: 0.03, attack: 0.4, decay: 4, when: i * 0.06, pan: (i / 7 - 0.5) * 1.2, rev: 0.9 }));
+      A.noise({ type: 'highpass', freq: 3000, gain: 0.03, attack: 1, decay: 3, rev: 0.9 });
+    },
+    lanterns() { for (let i = 0; i < 6; i++) A.tone(HOUSE[(Math.random() * HOUSE.length) | 0] * 2, { gain: 0.015, decay: 1.6, when: i * 0.08 + Math.random() * 0.05, pan: Math.random() * 1.4 - 0.7, rev: 0.8 }); },
+  };
+});
+const panOf = (x) => THREE.MathUtils.clamp(x / 6, -0.9, 0.9);
 
 const stage = createStage({
   cameraPos: [0.4, 9.4, 9.2],
@@ -262,6 +302,7 @@ function call(fam) {
   if (fam.calledAt !== Infinity) return;
   fam.calledAt = t;
   nextAuto = t + LEAVE_GAP;
+  snd.emit('depart', fam.f, panOf(fam.home.x));
 }
 
 // 땅 위의 마우스 위치
@@ -279,6 +320,7 @@ stage.onClick(() => {
   if (!groundPoint(clickPt)) return;
   clickAt = t;
   waves.push({ t0: t, x: clickPt.x, z: clickPt.z, amp: 0.45 });
+  snd.emit('wave', panOf(clickPt.x));
   if (allAt === Infinity) {
     let near = null, nd = Infinity;
     families.forEach((fam) => {
@@ -289,6 +331,7 @@ stage.onClick(() => {
     if (near) pending.push({ fam: near, at: t + nd / WAVE_SPEED });
   } else {
     domePulseAt = t;
+    snd.emit('lanterns');
     for (let n = 0; n < 24; n++) launchLantern(true);
   }
 });
@@ -337,7 +380,7 @@ stage.run((dt) => {
     fam.center.set(u * u * a.x + 2 * u * e * ctl.x + e * e * b.x, 0, u * u * a.z + 2 * u * e * ctl.z + e * e * b.z);
     fam.center.y = height(fam.center.x, fam.center.z) + 0.03 + Math.sin(k * Math.PI) * 0.18;
     fam.moving = k > 0 && k < 1;
-    if (k >= 1 && !fam.arrived) waves.push({ t0: t, x: fam.venn.x, z: fam.venn.z, amp: 0.5 }); // 도착: 땅이 반갑게 출렁임
+    if (k >= 1 && !fam.arrived) { waves.push({ t0: t, x: fam.venn.x, z: fam.venn.z, amp: 0.5 }); snd.emit('arrive', fam.f, panOf(fam.venn.x)); } // 도착: 땅이 반갑게 출렁임
     fam.arrived = k >= 1;
     if (fam.arrived) arrived++;
     fam.hover += ((hovered === fam ? 1 : 0) - fam.hover) * (1 - Math.exp(-8 * dt));
@@ -345,11 +388,13 @@ stage.run((dt) => {
   if (arrived === F && allAt === Infinity) allAt = t;
   if (allAt !== Infinity && !climaxed && t - allAt > 1.4) { // 하나가 되는 순간: 온 땅으로 퍼지는 큰 물결과 피어오르는 등불
     climaxed = true;
+    snd.emit('climax');
     waves.push({ t0: t, x: 0, z: 0, amp: 1.4 });
     for (let n = 0; n < 280; n++) launchLantern(true);
   }
   const unionK = allAt === Infinity ? 0 : smooth(0.8, 3, t - allAt);
   const domeK = allAt === Infinity ? 0 : smooth(4, 7.5, t - allAt);
+  snd.tick(dt, { arrived, union: unionK, dome: domeK });
   const domeE = domeK * domeK * (3 - 2 * domeK);
   const spin = allAt === Infinity ? 0 : (t - allAt) * 0.1 * unionK;
   const gathered = arrived / F;
