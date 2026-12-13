@@ -242,12 +242,16 @@ const NIGHT = new THREE.Color(0x05040a), GLOWSKY = new THREE.Color(0x2a1208);
 // 식구들이 지나간 길: 땅에 온기로 남음
 const roadWarm = new Float32Array(GRID * GRID);
 const waves = []; // 땅을 타고 번지는 물결 { t0, x, z, amp }
+const WAVE_SPEED = 2.6;
+const pending = []; // 클릭의 물결이 닿으면 출발할 집 { fam, at }
+let clickAt = -99, domePulseAt = -99;
+const clickPt = new THREE.Vector3();
 
 // ---------- 상태 ----------
 let t = 0, allAt = Infinity, nextAuto = FIRST_LEAVE, climaxed = false;
 function reset() {
   t = 0; allAt = Infinity; nextAuto = FIRST_LEAVE; climaxed = false;
-  waves.length = 0; roadWarm.fill(0);
+  waves.length = 0; roadWarm.fill(0); pending.length = 0; clickAt = -99; domePulseAt = -99;
   scene.background.copy(NIGHT);
   families.forEach((fam) => { fam.calledAt = Infinity; fam.center.copy(fam.home); });
   trLife.fill(0); trCol.fill(0); eLife.fill(0); eCol.fill(0);
@@ -260,6 +264,34 @@ function call(fam) {
   nextAuto = t + LEAVE_GAP;
 }
 
+// 땅 위의 마우스 위치
+const groundRay = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function groundPoint(out) {
+  if (stage.pointerOnPlane(out) === null) return null;
+  groundRay.setFromCamera(stage.pointer, camera);
+  return groundRay.ray.intersectPlane(groundPlane, out);
+}
+// 클릭: 그 자리에서 온기의 물결이 퍼짐.
+//   모이기 전 → 물결이 가장 가까운 집에 닿는 순간 그 식구들이 서둘러 출발
+//   다 모인 뒤 → 돔을 따라 두근거림이 번지고 등불이 몇 개 떠오름
+stage.onClick(() => {
+  if (!groundPoint(clickPt)) return;
+  clickAt = t;
+  waves.push({ t0: t, x: clickPt.x, z: clickPt.z, amp: 0.45 });
+  if (allAt === Infinity) {
+    let near = null, nd = Infinity;
+    families.forEach((fam) => {
+      if (fam.calledAt !== Infinity || pending.some((q) => q.fam === fam)) return;
+      const d = Math.hypot(fam.home.x - clickPt.x, fam.home.z - clickPt.z);
+      if (d < nd) { near = fam; nd = d; }
+    });
+    if (near) pending.push({ fam: near, at: t + nd / WAVE_SPEED });
+  } else {
+    domePulseAt = t;
+    for (let n = 0; n < 24; n++) launchLantern(true);
+  }
+});
 stage.onRestart(() => {
   reset();
   camera.position.set(0.4, 9.4, 9.2);
@@ -274,7 +306,19 @@ const smooth = (lo, hi, x) => THREE.MathUtils.smoothstep(x, lo, hi);
 
 stage.run((dt) => {
   t += dt;
-  const hovered = null;
+  // 마우스 가까이의 아직 기다리는 집은 살며시 밝아짐
+  const mouseG = groundPoint(tmp) ? tmp.clone() : null;
+  let hovered = null;
+  if (mouseG) {
+    let hd = 1.8;
+    families.forEach((fam) => {
+      const d = Math.hypot(fam.home.x - mouseG.x, fam.home.z - mouseG.z);
+      if (fam.calledAt === Infinity && d < hd) { hovered = fam; hd = d; }
+    });
+  }
+  for (let q = pending.length - 1; q >= 0; q--) {
+    if (t >= pending[q].at) { call(pending[q].fam); pending.splice(q, 1); }
+  }
 
   // 집마다 차례로 출발
   if (t >= nextAuto && allAt === Infinity) {
@@ -389,6 +433,11 @@ stage.run((dt) => {
     if (fam.arrived) glow += Math.exp(-(t - fam.calledAt - TRAVEL) * 2.5) * 1.0; // 도착의 반가움
     if (unionK > 0) glow += Math.exp(-Math.pow((t - allAt - 1.4) * 1.6, 2)) * 0.8;  // 하나가 되는 순간
     if (domeE > 0) glow += domeE * 0.4 * (0.5 + 0.5 * Math.sin(((p.idx % 21) / 21) * Math.PI * 2 + Math.sqrt(p.idx) * 0.9 - t * 1.6));
+    const ca2 = t - clickAt; // 클릭의 물결이 지나갈 때 반짝임
+    if (ca2 < 4) glow += Math.exp(-Math.pow((Math.hypot(p.pos.x - clickPt.x, p.pos.z - clickPt.z) - ca2 * WAVE_SPEED) * 2, 2)) * 0.7 * Math.exp(-ca2 * 0.4);
+    const da = t - domePulseAt; // 돔을 따라 꼭대기부터 번지는 두근거림
+    if (da < 3) glow += Math.exp(-Math.pow((p.idx / P * 2.2 - da * 1.4) * 3, 2)) * 0.9;
+    if (mouseG) glow += Math.max(0, 1 - Math.hypot(p.pos.x - mouseG.x, p.pos.z - mouseG.z) / 1.5) * 0.45;
     dummy.position.copy(p.pos);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
@@ -444,7 +493,7 @@ stage.run((dt) => {
     let lift = 0;
     for (const w of live) {
       const age = t - w.t0, dw = Math.hypot(x - w.x, z - w.z);
-      const front = age * 2.6;
+      const front = age * WAVE_SPEED;
       lift += w.amp * Math.exp(-Math.pow((dw - front) * 1.8, 2)) * Math.exp(-age * 0.35) * 0.5;
     }
     tPos[k * 3 + 1] = baseY[k] + lift;
