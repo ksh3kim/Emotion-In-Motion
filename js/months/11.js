@@ -205,10 +205,39 @@ function launchLantern(burst) {
   eLife[s] = burst ? 7 + Math.random() * 3 : 8;
 }
 // 다 모인 뒤 하늘로 솟는 빛기둥
-const pillar = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xffb46e, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
-pillar.position.y = 4.2;
-pillar.scale.set(1.3, 9, 1);
+// 빛기둥: 실제 원기둥 둘레에 빛을 입힘 → 옆에서 보면 기둥, 위에서 보면 둥근 빛
+// (시선과 마주하는 가운데는 밝고, 가장자리와 위쪽으로 갈수록 사라짐)
+const pillarUniforms = { uOpacity: { value: 0 }, uColor: { value: new THREE.Color(0xffb46e) } };
+const pillarMat = new THREE.ShaderMaterial({
+  uniforms: pillarUniforms,
+  vertexShader: `varying vec3 vN; varying vec3 vV; varying float vY;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vY = position.y;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `uniform float uOpacity; uniform vec3 uColor; varying vec3 vN; varying vec3 vV; varying float vY;
+    void main() {
+      float core = pow(abs(dot(normalize(vN), normalize(vV))), 2.2);
+      float fadeUp = pow(1.0 - vY, 1.6) * smoothstep(0.0, 0.04, vY);
+      gl_FragColor = vec4(uColor * core * fadeUp * uOpacity, 1.0);
+    }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+});
+const pillar = new THREE.Group();
+[[0.22, 0.32], [0.55, 0.75]].forEach(([top, bottom]) => {
+  const g = new THREE.CylinderGeometry(top, bottom, 1, 48, 1, true);
+  g.translate(0, 0.5, 0); // 아래 끝이 0, 위 끝이 1
+  pillar.add(new THREE.Mesh(g, pillarMat));
+});
+pillar.position.y = 0.4;
+pillar.scale.set(1, 10, 1);
 scene.add(pillar);
+// 위에서 내려다볼 때도 자연스럽도록, 기둥이 시작되는 곳의 둥근 빛
+const pillarCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xffc27a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+pillarCore.position.y = 1.9;
+pillarCore.scale.setScalar(2.4);
+scene.add(pillarCore);
 const NIGHT = new THREE.Color(0x05040a), GLOWSKY = new THREE.Color(0x2a1208);
 // 식구들이 지나간 길: 땅에 온기로 남음
 const roadWarm = new Float32Array(GRID * GRID);
@@ -295,7 +324,8 @@ stage.run((dt) => {
   });
   if (allAt !== Infinity) { scene.background.lerpColors(NIGHT, GLOWSKY, unionK * 0.9); }
   for (let n = 0; n < 3; n++) if (Math.random() < dt * 8 * Math.max(domeE, unionK * 0.5)) launchLantern(false);
-  pillar.material.opacity = domeE * (0.3 + Math.sin(t * 1.3) * 0.06);
+  pillarUniforms.uOpacity.value = domeE * (0.55 + Math.sin(t * 1.3) * 0.08);
+  pillarCore.material.opacity = domeE * (0.3 + Math.sin(t * 1.3) * 0.04);
 
   // 원 그리기: 집에선 작게, 오면서 커지고, 모이면 하나의 큰 원으로 흡수됨
   families.forEach((fam) => {
