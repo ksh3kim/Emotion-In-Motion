@@ -324,8 +324,8 @@ stage.run((dt) => {
   });
   if (allAt !== Infinity) { scene.background.lerpColors(NIGHT, GLOWSKY, unionK * 0.9); }
   for (let n = 0; n < 3; n++) if (Math.random() < dt * 8 * Math.max(domeE, unionK * 0.5)) launchLantern(false);
-  pillarUniforms.uOpacity.value = domeE * (0.55 + Math.sin(t * 1.3) * 0.08);
-  pillarCore.material.opacity = domeE * (0.3 + Math.sin(t * 1.3) * 0.04);
+  pillarUniforms.uOpacity.value = domeE * (0.4 + Math.sin(t * 1.3) * 0.06);
+  pillarCore.material.opacity = domeE * (0.2 + Math.sin(t * 1.3) * 0.03);
 
   // 원 그리기: 집에선 작게, 오면서 커지고, 모이면 하나의 큰 원으로 흡수됨
   families.forEach((fam) => {
@@ -394,7 +394,7 @@ stage.run((dt) => {
     dummy.updateMatrix();
     cores.setMatrixAt(i, dummy.matrix);
     gPos.set([p.pos.x, p.pos.y, p.pos.z], i * 3);
-    c.copy(p.color).multiplyScalar(glow * 0.8);
+    c.copy(p.color).multiplyScalar(glow * 0.68);
     gCol.set([c.r, c.g, c.b], i * 3);
 
   });
@@ -411,7 +411,7 @@ stage.run((dt) => {
   });
   latticeGeo.attributes.position.needsUpdate = true;
   latticeGeo.attributes.color.needsUpdate = true;
-  lantern.material.opacity = domeE * (0.35 + Math.sin(t * 1.1) * 0.05);
+  lantern.material.opacity = domeE * (0.26 + Math.sin(t * 1.1) * 0.04);
 
   for (let s = 0; s < TRAIL; s++) {
     if (trLife[s] <= 0) continue;
@@ -429,7 +429,7 @@ stage.run((dt) => {
     ePos[s * 3] += (eVel[s * 3] + Math.sin(t * 0.7 + s) * 0.06) * dt;
     ePos[s * 3 + 1] += eVel[s * 3 + 1] * dt;
     ePos[s * 3 + 2] += (eVel[s * 3 + 2] + Math.cos(t * 0.6 + s) * 0.06) * dt;
-    const f = Math.min(eLife[s] / 2.5, 1) * 1.0 * (0.8 + 0.2 * Math.sin(t * 5 + s));
+    const f = Math.min(eLife[s] / 2.5, 1) * 0.8 * (0.8 + 0.2 * Math.sin(t * 5 + s));
     eCol[s * 3] = eBase[s * 3] * f; eCol[s * 3 + 1] = eBase[s * 3 + 1] * f; eCol[s * 3 + 2] = eBase[s * 3 + 2] * f;
   }
   emberGeo.attributes.position.needsUpdate = true;
@@ -459,9 +459,9 @@ stage.run((dt) => {
   terrainGeo.attributes.position.needsUpdate = true;
   terrainGeo.attributes.color.needsUpdate = true;
 
-  hearth.intensity = gathered * 5 + unionK * 4 + domeE * 6;
+  hearth.intensity = gathered * 4 + unionK * 3 + domeE * 4.5;
   hearth.position.y = 0.6 + domeE * 0.4;
-  if (bloomPass) bloomPass.strength = 0.5 + unionK * 0.25 + (allAt === Infinity ? 0 : Math.exp(-Math.pow((t - allAt - 1.4) * 1.2, 2)) * 0.5);
+  if (bloomPass) bloomPass.strength = 0.42 + unionK * 0.15 + (allAt === Infinity ? 0 : Math.exp(-Math.pow((t - allAt - 1.4) * 1.2, 2)) * 0.35);
   controls.autoRotate = domeE > 0.5;
   controls.autoRotateSpeed = 0.3;
 });
