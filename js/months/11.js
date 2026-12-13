@@ -65,6 +65,28 @@ function glowTexture() {
   return new THREE.CanvasTexture(c);
 }
 const GLOW = glowTexture();
+// 빛기둥 텍스처: 가로는 가운데만 밝게, 세로는 위로 갈수록 사라짐
+function beamTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  const img = g.createImageData(64, 256);
+  for (let y = 0; y < 256; y++) {
+    const v = Math.pow(y / 255, 1.6);                   // 위(0) 투명 → 아래(255) 밝음
+    for (let x = 0; x < 64; x++) {
+      const h = Math.exp(-Math.pow((x - 31.5) / 9, 2));  // 가운데만 밝은 부드러운 띠
+      const a = Math.round(255 * h * v);
+      const i = (y * 64 + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = a;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const BEAM = beamTexture();
 
 
 // ---------- 집합(원) ----------
@@ -88,10 +110,16 @@ const families = FAMILIES.map((d, f) => {
   const color = WARM[f % WARM.length];
   const set = ringMesh(color);
   // 부르는 순간 집에서 솟는 빛기둥
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.22, 1, 24, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  // 부르는 순간: 집에서 부드럽게 솟는 빛기둥과 바닥에 번지는 빛 고리
+  const beam = new THREE.Sprite(new THREE.SpriteMaterial({ map: BEAM, color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  beam.center.set(0.5, 0); // 아래쪽 끝을 기준으로 위로 자람
   beam.position.copy(home);
   scene.add(beam);
-  return { ...d, f, home, venn, color, set, beam, center: home.clone(), calledAt: Infinity, side: f % 2 ? 1 : -1, hover: 0 };
+  const ripple = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 96), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  ripple.rotation.x = -Math.PI / 2;
+  ripple.position.copy(home).y += 0.03;
+  scene.add(ripple);
+  return { ...d, f, home, venn, color, set, beam, ripple, center: home.clone(), calledAt: Infinity, side: f % 2 ? 1 : -1, hover: 0 };
 });
 
 // ---------- 식구들 ----------
@@ -301,12 +329,23 @@ stage.run((dt) => {
     fam.set.group.scale.setScalar(r);
     fam.set.line.material.opacity = (0.35 + pulse * 0.25 + fam.hover * 0.4 + (fam.moving ? 0.2 : 0)) * (1 - unionK);
     fam.set.fill.material.opacity = (0.05 + fam.hover * 0.06 + (fam.arrived ? 0.07 : 0)) * (1 - unionK);
-    // 빛기둥: 부른 순간 높이 솟았다가 가라앉음
+    // 빛기둥: 땅에서 부드럽게 솟아올라(0.8초) 잠시 머문 뒤, 가늘어지며 사라짐
     const ca = t - fam.calledAt;
-    const bk = ca >= 0 ? Math.exp(-ca * 0.9) : 0;
-    fam.beam.scale.set(1, 0.01 + bk * 7, 1);
-    fam.beam.position.set(fam.home.x, fam.home.y + bk * 3.5, fam.home.z);
-    fam.beam.material.opacity = bk * 0.55;
+    if (ca >= 0 && ca < 3.2) {
+      const grow = 1 - Math.pow(1 - Math.min(ca / 0.8, 1), 3);
+      const fade = 1 - smooth(1.1, 3.2, ca);
+      fam.beam.visible = true;
+      fam.beam.position.set(fam.home.x, fam.home.y, fam.home.z);
+      fam.beam.scale.set(0.9 * (0.55 + 0.45 * fade), 0.2 + 5.5 * grow, 1);
+      fam.beam.material.opacity = 0.75 * fade * Math.min(ca / 0.25, 1);
+      const rk = Math.min(ca / 1.4, 1);
+      fam.ripple.visible = true;
+      fam.ripple.scale.setScalar(0.5 + (1 - Math.pow(1 - rk, 2)) * 1.3);
+      fam.ripple.material.opacity = 0.35 * Math.pow(1 - rk, 1.5);
+    } else {
+      fam.beam.visible = false;
+      fam.ripple.visible = false;
+    }
   });
   union.group.scale.setScalar(UNION_R * (0.7 + 0.3 * unionK));
   union.line.material.opacity = unionK * 0.75 * (1 - domeE * 0.6);
