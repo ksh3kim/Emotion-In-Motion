@@ -1,7 +1,7 @@
 // 11월 — 전원 집합
 // 알고리즘: 집합(원)과 황금각(약 137.5°) 페르마 나선.
 //          밤의 지형 곳곳에 흩어진 친척들의 집은 저마다 하나의 '집합'(원).
-//          집을 누르면 그 식구들이 원째로 길을 따라 한가운데로 오고, 도착한 원들은 서로 겹쳐 벤 다이어그램을 이룸(겹친 곳일수록 따뜻함).
+//          집집마다 차례로 식구들이 원째로 길을 따라 한가운데로 오고, 도착한 원들은 서로 겹쳐 벤 다이어그램을 이룸(겹친 곳일수록 따뜻함).
 //          모두 모이면 원들이 하나의 큰 원(합집합)으로 합쳐지고, 식구들은 황금각 나선 자리에 앉았다가 둥근 지붕으로 올라앉음.
 import * as THREE from 'three';
 import { createStage, addStarfield } from '../stage.js';
@@ -30,9 +30,9 @@ const FAMILIES = [ // 집 이름과 식구 수 (자유롭게 바꿔도 됨)
   { name: '우리 집', size: 4 },
 ];
 const F = FAMILIES.length;
-const TRAVEL = 6.5;          // 집에서 한가운데까지 걸리는 시간
+const TRAVEL = 4.8;          // 집에서 한가운데까지 걸리는 시간
 const VENN_R = 0.95, SET_R = 1.0, UNION_R = 2.05, SPIRAL_C = 0.28, DOME_R = 1.7;
-const IDLE_HINT = 6, IDLE_AUTO = 24; // 안내 문구가 뜨는 시각, 아무도 누르지 않으면 저절로 부르기 시작하는 시각
+const FIRST_LEAVE = 1.5, LEAVE_GAP = 2.2; // 첫 집이 출발하는 시각, 집마다 출발 간격
 const WARM = ['#ffb36b', '#ff8a4a', '#ffd18a', '#ff9f6b', '#ffe0a0', '#ffc07a', '#ff9a5c'].map((h) => new THREE.Color(h));
 
 // ---------- 밤의 지형 ----------
@@ -215,42 +215,22 @@ const roadWarm = new Float32Array(GRID * GRID);
 const waves = []; // 땅을 타고 번지는 물결 { t0, x, z, amp }
 
 // ---------- 상태 ----------
-let t = 0, allAt = Infinity, lastCall = 0, nextAuto = IDLE_AUTO, climaxed = false;
-const cue = document.querySelector('.cue');
+let t = 0, allAt = Infinity, nextAuto = FIRST_LEAVE, climaxed = false;
 function reset() {
-  t = 0; allAt = Infinity; lastCall = 0; nextAuto = IDLE_AUTO; climaxed = false;
+  t = 0; allAt = Infinity; nextAuto = FIRST_LEAVE; climaxed = false;
   waves.length = 0; roadWarm.fill(0);
   scene.background.copy(NIGHT);
   families.forEach((fam) => { fam.calledAt = Infinity; fam.center.copy(fam.home); });
   trLife.fill(0); trCol.fill(0); eLife.fill(0); eCol.fill(0);
-  cue?.classList.add('gone');
 }
 reset();
 
 function call(fam) {
   if (fam.calledAt !== Infinity) return;
   fam.calledAt = t;
-  lastCall = t;
-  nextAuto = t + 4;
-  cue?.classList.add('gone');
+  nextAuto = t + LEAVE_GAP;
 }
 
-// 집을 직접 눌러 그 식구들을 부름
-const raycaster = new THREE.Raycaster();
-const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const hitPt = new THREE.Vector3();
-function familyUnderPointer() {
-  raycaster.setFromCamera(stage.pointer, camera);
-  let best = null, bestD = 1.3;
-  families.forEach((fam) => {
-    ground.constant = -fam.home.y;
-    if (!raycaster.ray.intersectPlane(ground, hitPt)) return;
-    const d = Math.hypot(hitPt.x - fam.home.x, hitPt.z - fam.home.z);
-    if (d < bestD && fam.calledAt === Infinity) { best = fam; bestD = d; }
-  });
-  return best;
-}
-stage.onClick(() => { const fam = familyUnderPointer(); if (fam) call(fam); });
 stage.onRestart(() => {
   reset();
   camera.position.set(0.4, 9.4, 9.2);
@@ -265,12 +245,9 @@ const smooth = (lo, hi, x) => THREE.MathUtils.smoothstep(x, lo, hi);
 
 stage.run((dt) => {
   t += dt;
-  const hasMouse = stage.pointerOnPlane(tmp) !== null;
-  const hovered = hasMouse ? familyUnderPointer() : null;
-  renderer.domElement.style.cursor = hovered ? 'pointer' : '';
+  const hovered = null;
 
-  // 아무도 누르지 않으면: 안내 문구 → 그래도 없으면 차례로 저절로 부름
-  if (lastCall === 0 && t > IDLE_HINT) cue?.classList.remove('gone');
+  // 집마다 차례로 출발
   if (t >= nextAuto && allAt === Infinity) {
     const next = families.find((fam) => fam.calledAt === Infinity);
     if (next) call(next);
@@ -293,13 +270,13 @@ stage.run((dt) => {
     fam.hover += ((hovered === fam ? 1 : 0) - fam.hover) * (1 - Math.exp(-8 * dt));
   });
   if (arrived === F && allAt === Infinity) allAt = t;
-  if (allAt !== Infinity && !climaxed && t - allAt > 2) { // 하나가 되는 순간: 온 땅으로 퍼지는 큰 물결과 피어오르는 등불
+  if (allAt !== Infinity && !climaxed && t - allAt > 1.4) { // 하나가 되는 순간: 온 땅으로 퍼지는 큰 물결과 피어오르는 등불
     climaxed = true;
     waves.push({ t0: t, x: 0, z: 0, amp: 1.4 });
     for (let n = 0; n < 280; n++) launchLantern(true);
   }
-  const unionK = allAt === Infinity ? 0 : smooth(1.2, 4, t - allAt);
-  const domeK = allAt === Infinity ? 0 : smooth(6.5, 11, t - allAt);
+  const unionK = allAt === Infinity ? 0 : smooth(0.8, 3, t - allAt);
+  const domeK = allAt === Infinity ? 0 : smooth(4, 7.5, t - allAt);
   const domeE = domeK * domeK * (3 - 2 * domeK);
   const spin = allAt === Infinity ? 0 : (t - allAt) * 0.1 * unionK;
   const gathered = arrived / F;
@@ -380,7 +357,7 @@ stage.run((dt) => {
     const candle = 0.85 + 0.15 * Math.sin(t * 7.3 + p.idx) * Math.sin(t * 3.1 + p.idx * 2); // 창가의 촛불처럼 일렁임
     let glow = (fam.calledAt === Infinity ? 0.6 + fam.hover * 0.7 : 0.95) * candle;
     if (fam.arrived) glow += Math.exp(-(t - fam.calledAt - TRAVEL) * 2.5) * 1.0; // 도착의 반가움
-    if (unionK > 0) glow += Math.exp(-Math.pow((t - allAt - 2) * 1.6, 2)) * 0.8;  // 하나가 되는 순간
+    if (unionK > 0) glow += Math.exp(-Math.pow((t - allAt - 1.4) * 1.6, 2)) * 0.8;  // 하나가 되는 순간
     if (domeE > 0) glow += domeE * 0.4 * (0.5 + 0.5 * Math.sin(((p.idx % 21) / 21) * Math.PI * 2 + Math.sqrt(p.idx) * 0.9 - t * 1.6));
     dummy.position.copy(p.pos);
     dummy.scale.setScalar(1);
@@ -454,7 +431,7 @@ stage.run((dt) => {
 
   hearth.intensity = gathered * 5 + unionK * 4 + domeE * 6;
   hearth.position.y = 0.6 + domeE * 0.4;
-  if (bloomPass) bloomPass.strength = 0.5 + unionK * 0.25 + (allAt === Infinity ? 0 : Math.exp(-Math.pow((t - allAt - 2) * 1.2, 2)) * 0.5);
+  if (bloomPass) bloomPass.strength = 0.5 + unionK * 0.25 + (allAt === Infinity ? 0 : Math.exp(-Math.pow((t - allAt - 1.4) * 1.2, 2)) * 0.5);
   controls.autoRotate = domeE > 0.5;
   controls.autoRotateSpeed = 0.3;
 });
